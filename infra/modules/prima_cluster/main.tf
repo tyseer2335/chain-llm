@@ -28,9 +28,10 @@ resource "aws_instance" "node" {
 
   vpc_security_group_ids = [var.ring_security_group_id]
 
-  # One-time spot instances cannot be stopped, only terminated, so idle dev nodes
-  # terminate (no disk left behind) and `./penv up` recreates them.
-  instance_initiated_shutdown_behavior = var.spot ? "terminate" : "stop"
+  # One-time spot instances always terminate when shut down (AWS doesn't allow setting
+  # this on spot), so idle dev nodes leave no disk behind and `./penv up` recreates
+  # them. On-demand (prod) nodes stop and keep their disk.
+  instance_initiated_shutdown_behavior = var.spot ? null : "stop"
 
   dynamic "instance_market_options" {
     for_each = var.spot ? [1] : []

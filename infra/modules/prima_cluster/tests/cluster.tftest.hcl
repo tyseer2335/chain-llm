@@ -54,8 +54,8 @@ run "dev_cluster" {
   }
 
   assert {
-    condition     = alltrue([for n in aws_instance.node : n.instance_initiated_shutdown_behavior == "terminate"])
-    error_message = "idle dev (spot) nodes terminate instead of stopping"
+    condition     = alltrue([for n in aws_instance.node : n.instance_market_options[0].spot_options[0].spot_instance_type == "one-time"])
+    error_message = "dev spot nodes are one-time, so shutting down terminates them (no disk left behind)"
   }
 
   assert {

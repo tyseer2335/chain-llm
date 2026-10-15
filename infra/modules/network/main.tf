@@ -95,7 +95,7 @@ resource "aws_vpc_security_group_egress_rule" "all" {
 
 resource "aws_security_group" "db" {
   name        = "${var.name}-db"
-  description = "Postgres, reachable only from this environment's nodes"
+  description = "Postgres, reachable only from nodes of this environment"
   vpc_id      = aws_vpc.this.id
   tags        = { Name = "${var.name}-db" }
 }

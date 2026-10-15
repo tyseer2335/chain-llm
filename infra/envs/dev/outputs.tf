@@ -21,3 +21,8 @@ output "image" {
 output "settings" {
   value = module.env.settings
 }
+
+output "instance_ids" {
+  description = "Node instance IDs in rank order (used by ./penv status/run/ssh/prod-stop)"
+  value       = module.env.instance_ids
+}

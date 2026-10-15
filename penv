@@ -169,6 +169,9 @@ tf_vars() {
         -var="image_repo=$PRIMA_IMAGE_REPO"
 }
 
+# -auto-approve under PENV_YES=1 (scripts/CI); otherwise Terraform asks for "yes"
+auto_approve() { [[ -n "${PENV_YES:-}" ]] && echo -auto-approve; true; }
+
 tf_output() { terraform -chdir="$env_dir" output -json "$1"; }
 
 # Selects dev (default) or prod from ENV=
@@ -278,7 +281,7 @@ cmd_up() {
         info "on-demand nodes; they power off after 60 idle minutes; ./penv down when done"
     fi
     # shellcheck disable=SC2046  # tf_vars prints one argument per line
-    run terraform -chdir="$env_dir" apply -input=false $(tf_vars "$tag") -var="spot=$spot"
+    run terraform -chdir="$env_dir" apply -input=false $(auto_approve) $(tf_vars "$tag") -var="spot=$spot"
     info "nodes take ~3-5 min to boot; check with ./penv status"
 }
 
@@ -288,7 +291,7 @@ cmd_down() {
     tf_env dev
     bold "destroying dev-$(dev_name)"
     # shellcheck disable=SC2046
-    run terraform -chdir="$env_dir" destroy -input=false $(tf_vars "${TAG:-unused}")
+    run terraform -chdir="$env_dir" destroy -input=false $(auto_approve) $(tf_vars "${TAG:-unused}")
 }
 
 cmd_status() {

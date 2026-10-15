@@ -108,6 +108,13 @@ else echo "FAIL - dry-run bootstrap changed $backend"; fails=$((fails + 1)); fi
 out="$(penv up NAME=bob)"
 expect "up deploys the image matching your code by default" "image_tag=inputs-[0-9a-f]{16}" "$out"
 
+out="$(PENV_YES=1 penv up NAME=bob TAG=abc)"
+expect "up honours PENV_YES" "envs/dev apply -input=false -auto-approve" "$out"
+
+out="$(penv up NAME=bob TAG=abc)"
+if grep -q -- "-auto-approve" <<<"$out"; then echo "FAIL - up asks for confirmation without PENV_YES"; fails=$((fails + 1))
+else echo "ok   - up asks for confirmation without PENV_YES"; fi
+
 out="$(penv frobnicate)"
 expect "unknown command is rejected" "unknown command 'frobnicate'" "$out"
 
