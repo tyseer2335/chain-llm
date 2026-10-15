@@ -13,13 +13,14 @@ This is our CSC490 (Fall 2026) project. We build on [prima.cpp](https://github.c
 1. [The idea in one minute](#the-idea-in-one-minute)
 2. [How prima.cpp works](#how-primacpp-works)
 3. [Repository layout](#repository-layout)
-4. [Quick start (local, 5 minutes)](#quick-start-local-5-minutes)
-5. [Our environments: dev and prod](#our-environments-dev-and-prod)
-6. [Development workflow](#development-workflow)
-7. [How prod works](#how-prod-works)
-8. [Team rules](#team-rules)
-9. [Project status](#project-status)
-10. [Credits and license](#credits-and-license)
+4. [Team member setup](#team-member-setup)
+5. [Quick start (local, 5 minutes)](#quick-start-local-5-minutes)
+6. [Our environments: dev and prod](#our-environments-dev-and-prod)
+7. [Development workflow](#development-workflow)
+8. [How prod works](#how-prod-works)
+9. [Team rules](#team-rules)
+10. [Project status](#project-status)
+11. [Credits and license](#credits-and-license)
 
 ---
 
@@ -79,6 +80,87 @@ docs/infra.md                   # infrastructure guide: setup, daily use, troubl
 penv                            # one command for everything (./penv help)
 ```
 
+## Team member setup
+
+Do this once, in order. Each step builds on the one before, and you can stop after any step. Only step 1 is needed to work on the code.
+
+| Step | What you get | Time | Cost |
+|---|---|---|---|
+| 1. Local tools | Code, the local sandbox, PRs | 15 min | free |
+| 2. Your own AWS account | Your personal dev cluster on AWS | 20 min | uses **your** $100 credits |
+| 3. Prod access | Run benchmarks on, and manage, the team's prod | 5 min | uses the prod owner's credits |
+
+### 1. Local tools (everyone)
+
+```bash
+git clone https://github.com/UofT-CSC490-F2026/prima-batched.git
+cd prima-batched
+```
+
+Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and give it at least 8 GB of memory (Settings → Resources). Then:
+
+```bash
+./penv local start                    # builds the image and starts a 3-node ring (~5 min the first time)
+./penv local prompt "Hello!"          # if this answers, you're set up
+./penv local stop
+```
+
+### 2. Your own AWS account (to run on real machines)
+
+1. **Create a new AWS account** at [aws.amazon.com](https://aws.amazon.com) with the Free Plan. New accounts come with $100 in credits. Use your own; credits can't be shared between accounts.
+2. **Create a sign-in for the command line.** In the AWS console, go to IAM → Users → Create user (e.g. `administrator`). Attach the `AdministratorAccess` policy, then open the user → Security credentials → Create access key → "Command Line Interface (CLI)".
+3. **Install the tools.** These commands are for macOS; on Linux or Windows (WSL), install Terraform 1.10+, AWS CLI v2, jq and the Session Manager plugin with your package manager:
+   ```bash
+   brew install hashicorp/tap/terraform awscli jq
+   brew install --cask session-manager-plugin
+   ```
+4. **Sign in.** Paste the access key, and use the region **`us-east-1`** (not "Global"):
+   ```bash
+   aws configure
+   ```
+5. **Set up your account** (creates your Terraform state bucket and a $100 budget alert to your git e-mail; costs nothing):
+   ```bash
+   ./penv bootstrap
+   ```
+6. **Let your machines download our image.** On GitHub: Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate. Tick **only `read:packages`**. Store the token in AWS without it appearing on screen or in your shell history. The first command waits for you to paste the token and press Enter:
+   ```bash
+   read -rs GHCR_TOKEN
+   aws ssm put-parameter --name /prima/ghcr-pull-token --type SecureString --overwrite --value "$GHCR_TOKEN" && unset GHCR_TOKEN
+   echo 'PRIMA_GHCR_USER=<your-github-username>' >> infra/penv.local.conf
+   ```
+   Never paste the token into chat, a file in the repo, or an issue.
+7. **Check everything.** Fix anything marked ✗ until it says "all good":
+   ```bash
+   ./penv doctor
+   ```
+8. **Try it** with the cheapest cluster (~$0.11/hour), then delete it:
+   ```bash
+   ./penv up PROFILE=small-2
+   ./penv run PROMPT="Hello from AWS"
+   ./penv down
+   ```
+   If `up` fails because spot instances aren't allowed on your account, add `SPOT=0` (on-demand, slightly more expensive).
+
+### 3. Prod access (to run benchmarks on the team's prod)
+
+Prod runs in the prod owner's AWS account (`000000000000`). You don't get a password or key for it. Instead, your own account is allowed to use a role called `prima-team` in that account.
+
+1. **Send your 12-digit AWS account ID to the prod owner.** It isn't secret. Find it with:
+   ```bash
+   aws sts get-caller-identity --query Account --output text
+   ```
+2. **The prod owner** adds it to `PRIMA_TEAM_ACCOUNTS` in `infra/penv.conf` (space-separated), commits it, and runs `./penv bootstrap`.
+3. **You** pull the change and run:
+   ```bash
+   ./penv prod-access
+   ```
+
+From then on, prod commands (`./penv status ENV=prod`, `./penv run ENV=prod`, `./penv prod-stop`, ...) switch to the `prima-team` role automatically. Everything else keeps using your own account.
+
+To remove someone's access, delete their ID from `PRIMA_TEAM_ACCOUNTS` and re-run `./penv bootstrap`.
+
+**Deploying to prod doesn't need any of this.** Anyone with write access to the repo can run **Actions → deploy-prod → Run workflow** on `main`.
+
 ## Quick start (local, 5 minutes)
 
 Run a 3-device ring on your laptop and chat with it. No cloud account needed.
@@ -118,12 +200,12 @@ Before opening a PR that touches the C++ code, run `./penv local check`. It's th
 
 ## Our environments: dev and prod
 
-Everything runs on **AWS**, created by Terraform. There are two kinds of environment:
+Everything runs on **AWS**, created by Terraform. **Each teammate uses their own AWS account** (each new account comes with $100 of credits). Prod lives in one agreed account. Setup steps are in [Team member setup](#team-member-setup), and `./penv doctor` checks yours. There are two kinds of environment:
 
 | | **prod** | **dev-\<your-name\>** |
 |---|---|---|
 | What it's for | Official benchmark results for our report | Testing your own changes |
-| How many | One, shared by the team | One per teammate, so nobody conflicts |
+| How many | One, shared by the team (in the prod account) | One per teammate, in their own AWS account |
 | Cluster | `hetero-4` profile | **Same** `hetero-4` profile |
 | Machines | Regular EC2 (stable timings) | Spot EC2 (same machines, ~70% cheaper; AWS can reclaim them) |
 | When idle | Keeps running | Deleted after 60 min (no disk left to pay for; `./penv up` recreates it) |
@@ -143,7 +225,7 @@ branch ─► local check ─► your dev env ─► PR + CI ─► merge ─►
 
 1. **Create a branch:** `git checkout -b feat/my-change`
 2. **Check locally (free):** `./penv local start` and `./penv local prompt "..."` to try your change, or `./penv local check` for the pass/fail CI test. Local timings mean little.
-3. **Test on real machines:** push your branch. CI builds an image tagged with your commit. Then:
+3. **Test on real machines:** push your branch. If you changed node code (C++, Dockerfile, `infra/node/`), CI builds a new image (~7 min). `./penv up` picks the image that matches your code automatically. Then:
    ```bash
    ./penv up              # create/update dev-<you> with your commit's image
    ./penv run PROMPT="..."  # run a prompt across the ring; log saved to S3
@@ -151,11 +233,11 @@ branch ─► local check ─► your dev env ─► PR + CI ─► merge ─►
    ```
 4. **Open a pull request.** CI builds the code, runs the 3-node ring check, and (for `infra/` changes) shows exactly what would change in prod.
 5. **Merge**, after a teammate reviews.
-6. **Deploy to prod:** a teammate clicks **Approve** on the deploy in GitHub Actions. Prod then updates to the new code.
+6. **Deploy to prod:** when the team is ready, a teammate runs **Actions → deploy-prod → Run workflow**. Merging alone never changes prod.
 
 ## How prod works
 
-- **Deploys need one approval.** Prod is where our official experiments run, so nothing changes it mid-benchmark. Every deploy waits for a teammate to approve it.
+- **Deploys are manual.** Prod is where our official experiments run, so nothing changes it mid-benchmark. Merging builds the new image, but prod only updates when a teammate runs the `deploy-prod` workflow (or `./penv prod-apply`).
 - **Every result records the code version.** Each benchmark row stores the git commit of the image that produced it, so we can always say which code made which numbers.
 - **Results flow into our data pipeline.** Raw logs go to an S3 bucket, and cleaned results go to Postgres, where the analysis reads them.
 - **Backups live outside prod.** Nightly database dumps and result copies go to a separate backup bucket that isn't part of prod's Terraform. If prod is deleted, the data survives.
@@ -164,11 +246,12 @@ branch ─► local check ─► your dev env ─► PR + CI ─► merge ─►
 
 ## Team rules
 
-1. **Destroy your dev env when you're done** (`./penv down`). Idle dev nodes delete themselves after an hour, but don't rely on it.
-2. **Never run benchmarks you'll report on in dev.** Official numbers come from prod.
-3. **Don't change prod by hand** in the AWS console. Change the Terraform and open a PR.
-4. **Don't commit models, credentials or `.tfstate` files.**
-5. **Run the ring check before opening a PR** that touches `src/`, `common/` or `ggml/`.
+1. **Run `./penv prod-stop` when you finish with prod.** Left on, prod costs ~$7.70/day and would use up the $100 in under two weeks.
+2. **Destroy your dev env when you're done** (`./penv down`). Idle dev nodes delete themselves after an hour, but don't rely on it.
+3. **Never run benchmarks you'll report on in dev.** Official numbers come from prod.
+4. **Don't change prod by hand** in the AWS console. Change the Terraform and open a PR.
+5. **Don't commit models, credentials or `.tfstate` files.**
+6. **Run the ring check before opening a PR** that touches `src/`, `common/` or `ggml/`.
 
 ## Project status
 

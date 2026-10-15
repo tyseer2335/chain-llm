@@ -1,0 +1,613 @@
+#!/usr/bin/env bash
+# penv: one command for prima environments. Run `./penv help`.
+#
+# Wraps Terraform (infra/), the AWS CLI and Docker so teammates never need their flags.
+# PENV_DRY_RUN=1 prints AWS/Terraform commands instead of running them.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")" && pwd)"
+infra="$root/infra"
+
+# shellcheck source=infra/penv.conf
+source "$infra/penv.conf"
+if [[ -f "$infra/penv.local.conf" ]]; then
+    # shellcheck source=/dev/null
+    source "$infra/penv.local.conf"
+fi
+
+bold() { printf '\033[1m%s\033[0m\n' "$*"; }
+info() { printf '→ %s\n' "$*"; }
+die()  { printf 'penv: %s\n' "$*" >&2; exit 1; }
+
+# Run a command, or print it under PENV_DRY_RUN=1
+run() {
+    if [[ -n "${PENV_DRY_RUN:-}" ]]; then
+        printf '[dry-run]'; printf ' %q' "$@"; printf '\n'
+    else
+        "$@"
+    fi
+}
+
+# Like run, but hides the command's output when actually running it
+run_quiet() {
+    if [[ -n "${PENV_DRY_RUN:-}" ]]; then
+        run "$@"
+    else
+        "$@" >/dev/null
+    fi
+}
+
+need() {
+    local tool
+    for tool in "$@"; do
+        command -v "$tool" >/dev/null 2>&1 || die "missing '$tool' (see docs/infra.md#prerequisites)"
+    done
+}
+
+tf_min_version() {
+    local v
+    v="$(terraform version -json 2>/dev/null | sed -n 's/.*"terraform_version": *"\([0-9.]*\)".*/\1/p')"
+    [[ -n "$v" ]] || die "could not read terraform version"
+    if [[ "$(printf '%s\n1.10.0\n' "$v" | sort -V | head -1)" != "1.10.0" ]]; then
+        die "terraform >= 1.10 required (have $v): brew install hashicorp/tap/terraform"
+    fi
+}
+
+# ------------------------------------------------------------------ settings
+
+# KEY=VALUE arguments (PROFILE=lowmem TAG=abc ENV=prod ...) become variables
+parse_kv() {
+    local kv
+    for kv in "$@"; do
+        [[ "$kv" == *=* ]] || die "expected KEY=VALUE, got '$kv'"
+        case "${kv%%=*}" in
+            PROFILE|TAG|ENV|MODEL|PROMPT|N_PREDICT|CTX|LAYER_WINDOW|NAME) ;;
+            NODES|PORT|SPLIT|BUILD|SYSTEM) ;;  # ./penv local
+            SPOT) ;;                           # ./penv up
+            *) die "unknown setting '${kv%%=*}'" ;;
+        esac
+        eval "${kv%%=*}=\"\${kv#*=}\""
+    done
+}
+
+dev_name() {
+    local n="${NAME:-${PRIMA_DEV_NAME:-${USER:-}}}"
+    n="$(printf '%s' "$n" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9-' '-' | cut -c1-20)"
+    n="${n%-}"
+    [[ -n "$n" ]] || die "could not work out your dev name; set NAME=<you>"
+    printf '%s' "$n"
+}
+
+account_id() {
+    if [[ -n "${PENV_DRY_RUN:-}" ]]; then echo "123456789012"; return; fi
+    aws sts get-caller-identity --query Account --output text --region "$PRIMA_REGION" \
+        || die "AWS credentials not working (aws sts get-caller-identity failed)"
+}
+
+state_bucket() { echo "prima-tfstate-$(account_id)"; }
+
+# prod lives in exactly one account (PRIMA_PROD_ACCOUNT); refuse to touch prod elsewhere
+prod_profile="prima-prod"
+
+# True if the prima-prod CLI profile (set up by ./penv prod-access) exists
+has_prod_profile() {
+    aws configure get role_arn --profile "$prod_profile" >/dev/null 2>&1
+}
+
+# Use prod credentials: if signed in to another account (a teammate's own), switch to
+# the prima-prod profile, which assumes the prima-team role in the prod account.
+use_prod_credentials() {
+    local here
+    [[ -n "${PENV_DRY_RUN:-}" ]] && return
+    here="$(account_id)"
+    [[ "$here" == "$PRIMA_PROD_ACCOUNT" ]] && return
+    if has_prod_profile; then
+        export AWS_PROFILE="$prod_profile"
+        info "using the $prod_profile profile (prima-team role in account $PRIMA_PROD_ACCOUNT)"
+    fi
+}
+
+require_prod_account() {
+    local here
+    [[ -n "$PRIMA_PROD_ACCOUNT" ]] || die "PRIMA_PROD_ACCOUNT isn't set in infra/penv.conf (which account hosts prod?)"
+    use_prod_credentials
+    here="$(account_id)"
+    [[ -n "${PENV_DRY_RUN:-}" || "$here" == "$PRIMA_PROD_ACCOUNT" ]] \
+        || die "you're signed in to account $here, but prod lives in $PRIMA_PROD_ACCOUNT (set up access with ./penv prod-access)"
+}
+
+state_bucket_exists() {
+    [[ -n "${PENV_DRY_RUN:-}" ]] && return 1
+    aws s3api head-bucket --bucket "$(state_bucket)" --region "$PRIMA_REGION" >/dev/null 2>&1
+}
+
+profile_file() {
+    local f="$infra/profiles/${PROFILE:-$PRIMA_DEFAULT_PROFILE}.tfvars" p have=""
+    if [[ ! -f "$f" ]]; then
+        for p in "$infra"/profiles/*.tfvars; do have+=" $(basename "$p" .tfvars)"; done
+        die "no profile '${PROFILE:-}'; have:$have"
+    fi
+    echo "$f"
+}
+
+current_sha() { git -C "$root" rev-parse HEAD; }
+
+# Default image tag for the current commit: the content tag CI adds to every image, so
+# commits that only change docs/Terraform still map to an existing image
+default_image_tag() { "$infra/image-tag.sh" HEAD; }
+
+check_pushed() {
+    local sha="$1"
+    [[ -n "${PENV_DRY_RUN:-}" ]] && return
+    if [[ -n "$(git -C "$root" status --porcelain -- src common ggml include examples tools Makefile .devops infra/node)" ]]; then
+        info "warning: uncommitted code changes are NOT in the image (it's built by CI from pushed commits)"
+    fi
+    if ! git -C "$root" branch -r --contains "$sha" 2>/dev/null | grep -q .; then
+        die "commit ${sha:0:12} isn't pushed; push it so CI builds its image, then retry"
+    fi
+}
+
+# ------------------------------------------------------------------ terraform
+
+# tf_env <dev|prod>: cd into the env, init against the state bucket, pick workspace
+tf_env() {
+    local kind="$1"
+    env_dir="$infra/envs/$kind"
+    run_quiet terraform -chdir="$env_dir" init -input=false -reconfigure \
+        -backend-config="bucket=$(state_bucket)" -backend-config="region=$PRIMA_REGION"
+    if [[ "$kind" == "dev" ]]; then
+        run_quiet terraform -chdir="$env_dir" workspace select -or-create "$(dev_name)"
+    fi
+}
+
+tf_vars() {
+    local tag="$1"
+    [[ -n "$PRIMA_GHCR_USER" || -n "${PENV_DRY_RUN:-}" ]] \
+        || die "set PRIMA_GHCR_USER=<your GitHub username> in infra/penv.local.conf (./penv doctor)"
+    printf '%s\n' -var-file="$(profile_file)" -var="image_tag=$tag" \
+        -var="ghcr_user=$PRIMA_GHCR_USER" -var="region=$PRIMA_REGION" \
+        -var="image_repo=$PRIMA_IMAGE_REPO"
+}
+
+tf_output() { terraform -chdir="$env_dir" output -json "$1"; }
+
+# Selects dev (default) or prod from ENV=
+select_env() {
+    case "${ENV:-dev}" in
+        dev) tf_env dev; env_label="dev-$(dev_name)" ;;
+        prod) require_prod_account; tf_env prod; env_label="prod" ;;
+        *) die "ENV must be dev or prod" ;;
+    esac
+}
+
+instance_ids() { tf_output instance_ids | jq -r '.[]'; }
+
+confirm() {
+    local reply
+    [[ -n "${PENV_YES:-}" ]] && return 0
+    read -r -p "$1 Type '$2' to continue: " reply
+    [[ "$reply" == "$2" ]] || die "cancelled"
+}
+
+# ------------------------------------------------------------------ SSM helpers
+
+# ssm_run <instance-id> <shell command>: run on a node and print its output
+ssm_run() {
+    local id="$1" cmd="$2" cid status
+    if [[ -n "${PENV_DRY_RUN:-}" ]]; then
+        printf '[dry-run] on %s: %s\n' "$id" "$cmd"; return
+    fi
+    cid="$(aws ssm send-command --region "$PRIMA_REGION" --instance-ids "$id" \
+        --document-name AWS-RunShellScript \
+        --parameters "$(jq -cn --arg c "$cmd" '{commands: [$c], executionTimeout: ["3600"]}')" \
+        --query Command.CommandId --output text)"
+    while :; do
+        status="$(aws ssm get-command-invocation --region "$PRIMA_REGION" --command-id "$cid" \
+            --instance-id "$id" --query Status --output text 2>/dev/null || echo Pending)"
+        case "$status" in
+            Pending|InProgress|Delayed) sleep 3 ;;
+            *) break ;;
+        esac
+    done
+    aws ssm get-command-invocation --region "$PRIMA_REGION" --command-id "$cid" \
+        --instance-id "$id" --query StandardOutputContent --output text
+    [[ "$status" == "Success" ]] || die "command on $id ended with status $status"
+}
+
+# ------------------------------------------------------------------ commands
+
+cmd_help() {
+    cat <<'EOF'
+penv: manage prima environments
+
+Local (no AWS; a ring of Docker containers on your laptop):
+  ./penv local start [MODEL=qwen2.5-0.5b] [NODES=3]
+                                     build the image from your code and start the ring
+  ./penv local prompt "question"     ask the running ring one question
+  ./penv local chat [SYSTEM="..."]   interactive chat that remembers the conversation
+  ./penv local status                model, layer split per node, CPU/memory use
+  ./penv local logs <rank>           follow one node's log
+  ./penv local stop                  stop the ring
+  ./penv local models                list downloaded models and presets
+  ./penv local models add <name>     download a preset, a Hugging Face URL or owner/repo:file.gguf
+  ./penv local models rm <name>      delete a downloaded model
+  ./penv local check                 the fixed CI test: 3-node ring, one prompt, pass/fail
+    start options: SPLIT=even|halda  LAYER_WINDOW=8,8,8  CTX=4096  PORT=8080  BUILD=0
+
+Your dev environment (dev-<you>):
+  ./penv up [PROFILE=hetero-4]       create/update it with the image for your current commit
+  ./penv status                      nodes, ring, uptime and rough cost
+  ./penv ssh <rank>                  shell on a node (AWS Session Manager; no SSH keys)
+  ./penv run [PROMPT=...]            run one prompt across the ring; output saved to S3
+  ./penv down                        destroy it
+
+  Add ENV=prod to status / ssh / run to target prod.
+
+Prod (shared; asks for confirmation):
+  ./penv prod-plan [TAG=<sha>]       show what would change
+  ./penv prod-apply [TAG=<sha>]      deploy (default: current commit, must be on main)
+  ./penv prod-stop / prod-start      pause prod between experiments (saves credits)
+  ./penv prod-backup                 back up the database and results now
+  ./penv prod-restore                restore the latest backup (overwrites data)
+  ./penv prod-destroy                delete prod (backups are kept)
+
+Setup:
+  ./penv doctor                      check tools, AWS sign-in, bootstrap and settings
+  ./penv prod-access                 let your own AWS account work on prod (teammates)
+  ./penv bootstrap                   one-time setup of your AWS account (once per account)
+  ./penv models upload <file.gguf>   upload a model to your models bucket (profiles can
+                                     also download straight from Hugging Face)
+
+Options: PROFILE=  TAG=  NAME=<dev name>  SPOT=0  MODEL=  PROMPT=  N_PREDICT=  LAYER_WINDOW=
+         PENV_DRY_RUN=1 prints commands instead of running them; PENV_YES=1 skips prompts
+EOF
+}
+
+cmd_up() {
+    need terraform aws git jq; tf_min_version
+    parse_kv "$@"
+    local tag="${TAG:-$(default_image_tag)}"
+    [[ -n "${TAG:-}" ]] || check_pushed "$(current_sha)"
+    tf_env dev
+    local spot=true
+    [[ "${SPOT:-1}" == "0" ]] && spot=false
+    bold "dev-$(dev_name): profile ${PROFILE:-$PRIMA_DEFAULT_PROFILE}, image $tag"
+    if [[ "$spot" == "true" ]]; then
+        info "spot nodes; they terminate after 60 idle minutes (SPOT=0 for on-demand); ./penv down when done"
+    else
+        info "on-demand nodes; they power off after 60 idle minutes; ./penv down when done"
+    fi
+    # shellcheck disable=SC2046  # tf_vars prints one argument per line
+    run terraform -chdir="$env_dir" apply -input=false $(tf_vars "$tag") -var="spot=$spot"
+    info "nodes take ~3-5 min to boot; check with ./penv status"
+}
+
+cmd_down() {
+    need terraform aws; tf_min_version
+    parse_kv "$@"
+    tf_env dev
+    bold "destroying dev-$(dev_name)"
+    # shellcheck disable=SC2046
+    run terraform -chdir="$env_dir" destroy -input=false $(tf_vars "${TAG:-unused}")
+}
+
+cmd_status() {
+    need terraform aws jq
+    parse_kv "$@"
+    select_env
+    [[ -z "${PENV_DRY_RUN:-}" ]] || { info "dry-run: status skipped"; return; }
+    local ids
+    ids="$(instance_ids | tr '\n' ' ')"
+    [[ -n "${ids// }" ]] || { info "$env_label has no nodes (./penv up)"; return; }
+    bold "$env_label  image $(tf_output image | jq -r . | sed 's|.*:||' | cut -c1-12)"
+    # shellcheck disable=SC2086,SC2016  # word-split ids; backticks are JMESPath literals
+    aws ec2 describe-instances --region "$PRIMA_REGION" --instance-ids $ids \
+        --query 'Reservations[].Instances[].[Tags[?Key==`PrimaRank`]|[0].Value, Tags[?Key==`Name`]|[0].Value, InstanceType, State.Name, PrivateIpAddress, LaunchTime]' \
+        --output text | sort -n | awk 'BEGIN{print "rank  name                                  type         state     ip            launched"}
+            {printf "%-5s %-37s %-12s %-9s %-13s %s\n", $1, $2, $3, $4, $5, $6}'
+}
+
+cmd_ssh() {
+    need terraform aws jq session-manager-plugin
+    local rank="${1:-}"; [[ "$rank" =~ ^[0-9]+$ ]] || die "usage: ./penv ssh <rank> [ENV=prod]"
+    shift
+    parse_kv "$@"
+    select_env
+    local id
+    id="$(instance_ids | sed -n "$((rank + 1))p")"
+    [[ -n "$id" ]] || die "$env_label has no rank $rank"
+    run aws ssm start-session --region "$PRIMA_REGION" --target "$id"
+}
+
+cmd_run() {
+    need terraform aws jq
+    parse_kv "$@"
+    select_env
+    local ids=() id overrides="" stamp key out
+    while IFS= read -r id; do ids+=("$id"); done < <(instance_ids)
+    (( ${#ids[@]} >= 2 )) || die "$env_label has no running cluster (./penv up)"
+
+    [[ -n "${MODEL:-}" ]]        && overrides+=" PRIMA_MODEL=/models/$MODEL"
+    [[ -n "${N_PREDICT:-}" ]]    && overrides+=" PRIMA_N_PREDICT=$N_PREDICT"
+    [[ -n "${CTX:-}" ]]          && overrides+=" PRIMA_CTX=$CTX"
+    [[ -n "${LAYER_WINDOW:-}" ]] && overrides+=" PRIMA_LAYER_WINDOW=$LAYER_WINDOW"
+
+    info "starting workers"
+    for (( r = ${#ids[@]} - 1; r >= 1; r-- )); do
+        ssm_run "${ids[$r]}" "/opt/prima/node/launch.sh --detach$overrides" >/dev/null
+    done
+
+    info "running prompt on rank 0"
+    stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+    key="runs/${stamp}"
+    # shellcheck disable=SC2016  # expanded on the node, not here
+    out="$(ssm_run "${ids[0]}" "set -a; . /etc/prima/node.env; set +a
+        /opt/prima/node/launch.sh --detach$overrides $(printf '%q' "PRIMA_PROMPT=${PROMPT:-What is edge AI?}")
+        docker wait prima-0 >/dev/null
+        docker logs prima-0 > /tmp/rank0.log 2>&1
+        aws s3 cp --region \$PRIMA_REGION /tmp/rank0.log s3://\$PRIMA_RESULTS_BUCKET/$key/rank0.log >/dev/null
+        printf 'image=%s\n' \"\$PRIMA_IMAGE\" | aws s3 cp --region \$PRIMA_REGION - s3://\$PRIMA_RESULTS_BUCKET/$key/meta.txt >/dev/null
+        grep -E 'Using window size|eval time' /tmp/rank0.log; echo ---; tail -c 2000 /tmp/rank0.log | grep -v llama_perf || true")"
+    printf '%s\n' "$out"
+    info "full log: s3://$(tf_output results_bucket | jq -r .)/$key/rank0.log"
+}
+
+cmd_prod() {
+    local action="$1"; shift
+    need terraform aws git jq; tf_min_version
+    parse_kv "$@"
+    local tag="${TAG:-$(default_image_tag)}"
+    require_prod_account
+    case "$action" in
+        stop|start)
+            tf_env prod
+            local ids
+            ids="$(instance_ids 2>/dev/null | tr '\n' ' ' || true)"
+            [[ -n "${ids// }" || -n "${PENV_DRY_RUN:-}" ]] || die "prod has no nodes"
+            # shellcheck disable=SC2086  # one argument per instance id
+            if [[ "$action" == "stop" ]]; then
+                run_quiet aws ec2 stop-instances --region "$PRIMA_REGION" --instance-ids ${ids:-i-dryrun}
+                run_quiet aws rds stop-db-instance --region "$PRIMA_REGION" --db-instance-identifier prima-prod || true
+                info "prod stopped: only disks and database storage cost money (AWS restarts a stopped database after 7 days)"
+            else
+                run_quiet aws rds start-db-instance --region "$PRIMA_REGION" --db-instance-identifier prima-prod || true
+                run_quiet aws ec2 start-instances --region "$PRIMA_REGION" --instance-ids ${ids:-i-dryrun}
+                info "prod starting: nodes are ready in ~1 min, the database in ~5 min"
+            fi
+            ;;
+        plan|apply)
+            if [[ -z "${TAG:-}" && "$action" == "apply" ]]; then
+                [[ "$(git -C "$root" rev-parse --abbrev-ref HEAD)" == "main" ]] \
+                    || die "deploy prod from main (or pass TAG=<sha> of a merged commit)"
+                check_pushed "$(current_sha)"
+            fi
+            tf_env prod
+            # shellcheck disable=SC2046
+            if [[ "$action" == "plan" ]]; then
+                run terraform -chdir="$env_dir" plan -input=false $(tf_vars "$tag")
+            else
+                confirm "Deploy image $tag to PROD." "prod"
+                run terraform -chdir="$env_dir" apply -input=false -auto-approve $(tf_vars "$tag")
+            fi
+            ;;
+        destroy)
+            tf_env prod
+            confirm "This DELETES prod (nodes, database, results bucket). Backups are kept." "destroy prod"
+            # shellcheck disable=SC2046
+            run terraform -chdir="$env_dir" destroy -input=false -auto-approve $(tf_vars "$tag")
+            ;;
+        backup|restore)
+            tf_env prod
+            local node0
+            node0="$(instance_ids | head -1)"
+            [[ -n "$node0" || -n "${PENV_DRY_RUN:-}" ]] || die "prod has no nodes"
+            if [[ "$action" == "restore" ]]; then
+                confirm "Overwrite prod's database and results with the latest backup." "restore"
+                ssm_run "${node0:-i-dryrun}" "/opt/prima/node/restore.sh --force"
+            else
+                ssm_run "${node0:-i-dryrun}" "/opt/prima/node/backup.sh"
+            fi
+            ;;
+    esac
+}
+
+cmd_models() {
+    [[ "${1:-}" == "upload" && -n "${2:-}" ]] || die "usage: ./penv models upload <file.gguf>"
+    need aws
+    [[ -f "$2" || -n "${PENV_DRY_RUN:-}" ]] || die "no such file: $2"
+    run aws s3 cp --region "$PRIMA_REGION" "$2" "s3://prima-models-$(account_id)/$(basename "$2")"
+}
+
+cmd_bootstrap() {
+    need terraform aws git; tf_min_version
+    local dir="$infra/bootstrap" account email oidc=false
+    account="$(account_id)"
+    [[ "$account" == "$PRIMA_PROD_ACCOUNT" ]] && oidc=true
+    email="${PRIMA_ALERT_EMAIL:-$(git -C "$root" config user.email || true)}"
+    local vars=(-var="enable_github_oidc=$oidc" -var="monthly_budget_usd=${PRIMA_BUDGET_USD:-100}")
+    [[ -n "$email" ]] && vars+=(-var="budget_emails=[\"$email\"]")
+    if [[ "$oidc" == "true" ]]; then
+        local id ids=""
+        for id in $PRIMA_TEAM_ACCOUNTS; do ids+="${ids:+,}\"$id\""; done
+        vars+=(-var="team_account_ids=[$ids]")
+    fi
+    [[ -n "${PENV_YES:-}" ]] && vars+=(-auto-approve)
+
+    bold "bootstrap account $account ($PRIMA_REGION)"
+    info "budget alerts at \$${PRIMA_BUDGET_USD:-100}/month${email:+ to $email}; CI deploy roles: $oidc (prod account only)"
+
+    # The S3 backend file is generated per account (git-ignored): the state bucket it
+    # points at is created by this very config on the first run.
+    if state_bucket_exists; then
+        write_bootstrap_backend
+        run terraform -chdir="$dir" init -input=false -reconfigure \
+            -backend-config="bucket=$(state_bucket)" -backend-config="region=$PRIMA_REGION"
+        run terraform -chdir="$dir" apply -input=false "${vars[@]}"
+        return
+    fi
+    run rm -f "$dir/backend.tf"
+    run terraform -chdir="$dir" init -input=false -reconfigure
+    run terraform -chdir="$dir" apply -input=false "${vars[@]}"
+    info "moving bootstrap's own state into the new state bucket"
+    write_bootstrap_backend
+    run terraform -chdir="$dir" init -input=false -migrate-state -force-copy \
+        -backend-config="bucket=$(state_bucket)" -backend-config="region=$PRIMA_REGION"
+    run rm -f "$dir/terraform.tfstate" "$dir/terraform.tfstate.backup"
+    bold "done. Next:"
+    echo "  1. store a GitHub token that has only read:packages:"
+    echo "       aws ssm put-parameter --name /prima/ghcr-pull-token --type SecureString --overwrite --value <token>"
+    echo "  2. put PRIMA_GHCR_USER=<your GitHub username> in infra/penv.local.conf"
+    echo "  3. ./penv doctor"
+}
+
+write_bootstrap_backend() {
+    [[ -n "${PENV_DRY_RUN:-}" ]] && return
+    cat >"$infra/bootstrap/backend.tf" <<'BACKEND'
+# Generated by ./penv bootstrap (git-ignored): each account has its own state bucket.
+terraform {
+  backend "s3" {
+    key          = "bootstrap/terraform.tfstate"
+    use_lockfile = true
+  }
+}
+BACKEND
+}
+
+# Set up the prima-prod CLI profile so a teammate can work on prod from their own
+# account (the prod owner must first list their account ID in PRIMA_TEAM_ACCOUNTS
+# and re-run ./penv bootstrap).
+cmd_prod_access() {
+    need aws
+    [[ -n "$PRIMA_PROD_ACCOUNT" ]] || die "PRIMA_PROD_ACCOUNT isn't set in infra/penv.conf"
+    local here source="${AWS_PROFILE:-default}"
+    here="$(account_id)"
+    if [[ "$here" == "$PRIMA_PROD_ACCOUNT" ]]; then
+        info "you're already signed in to the prod account; nothing to set up"
+        return
+    fi
+    run aws configure set role_arn "arn:aws:iam::$PRIMA_PROD_ACCOUNT:role/prima-team" --profile "$prod_profile"
+    run aws configure set source_profile "$source" --profile "$prod_profile"
+    run aws configure set region "$PRIMA_REGION" --profile "$prod_profile"
+    run aws configure set duration_seconds 14400 --profile "$prod_profile"
+    [[ -n "${PENV_DRY_RUN:-}" ]] && return
+    if aws sts get-caller-identity --profile "$prod_profile" >/dev/null 2>&1; then
+        bold "prod access works: prod commands now switch to the $prod_profile profile automatically"
+    else
+        die "can't assume the prima-team role yet. Ask the prod owner to add your account ID ($here) to PRIMA_TEAM_ACCOUNTS in infra/penv.conf and re-run ./penv bootstrap"
+    fi
+}
+
+# doctor_check <label> <fix>: run the remaining args as a test; print ✓ or ✗ + fix
+doctor_check() {
+    local label="$1" fix="$2"; shift 2
+    if "$@"; then
+        printf '  \033[32m✓\033[0m %s\n' "$label"
+    else
+        printf '  \033[31m✗\033[0m %s: %s\n' "$label" "$fix"
+        doctor_ok=0
+    fi
+}
+
+has() { command -v "$1" >/dev/null 2>&1; }
+nonempty() { [[ -n "$1" ]]; }
+empty() { [[ -z "$1" ]]; }
+version_at_least() { [[ -n "$1" && "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" == "$2" ]]; }
+token_stored() {
+    local v
+    v="$(aws ssm get-parameter --name /prima/ghcr-pull-token --region "$PRIMA_REGION" \
+        --query Parameter.Version --output text 2>/dev/null || echo 0)"
+    [[ "$v" =~ ^[0-9]+$ ]] && (( v > 1 ))
+}
+
+cmd_doctor() {
+    local tool ver arn account types missing p t
+    doctor_ok=1
+
+    bold "tools"
+    for tool in docker git jq curl; do
+        doctor_check "$tool" "install it (docs/infra.md#prerequisites)" has "$tool"
+    done
+    ver="$(terraform version -json 2>/dev/null | sed -n 's/.*"terraform_version": *"\([0-9.]*\)".*/\1/p')"
+    doctor_check "terraform ${ver:-missing} (need 1.10+)" "brew install hashicorp/tap/terraform" \
+        version_at_least "$ver" 1.10.0
+    doctor_check "aws CLI" "brew install awscli" has aws
+    doctor_check "session-manager-plugin (for ./penv ssh)" \
+        "brew install --cask session-manager-plugin" has session-manager-plugin
+    has aws || { echo; die "install the AWS CLI, then run ./penv doctor again"; }
+
+    bold "AWS"
+    arn="$(aws sts get-caller-identity --query Arn --output text 2>/dev/null || true)"
+    doctor_check "signed in${arn:+ as $arn}" "run: aws configure" nonempty "$arn"
+    [[ -n "$arn" ]] || { echo; die "fix AWS sign-in first"; }
+    account="$(account_id)"
+    doctor_check "bootstrap done (bucket prima-tfstate-$account)" "run: ./penv bootstrap" state_bucket_exists
+    doctor_check "GHCR pull token stored in SSM" \
+        "aws ssm put-parameter --name /prima/ghcr-pull-token --type SecureString --overwrite --value <token>" \
+        token_stored
+    doctor_check "PRIMA_GHCR_USER set" "add PRIMA_GHCR_USER=<github username> to infra/penv.local.conf" \
+        nonempty "$PRIMA_GHCR_USER"
+
+    # Free Plan accounts may only launch free-tier-eligible instance types
+    types="$(aws ec2 describe-instance-types --region "$PRIMA_REGION" \
+        --filters Name=free-tier-eligible,Values=true \
+        --query 'InstanceTypes[].InstanceType' --output text 2>/dev/null || true)"
+    for p in "$infra"/profiles/*.tfvars; do
+        missing=""
+        while IFS= read -r t; do
+            grep -qw -- "$t" <<<"$types" || missing+=" $t"
+        done < <(sed -n 's/.*instance *= *"\([^"]*\)".*/\1/p' "$p" | sort -u)
+        doctor_check "profile $(basename "$p" .tfvars): free-tier-eligible instance types" \
+            "not eligible in this account:$missing (fine on a paid account)" empty "$missing"
+    done
+
+    bold "prod"
+    if [[ -z "$PRIMA_PROD_ACCOUNT" ]]; then
+        echo "  - PRIMA_PROD_ACCOUNT isn't set in infra/penv.conf (needed only for prod-* commands)"
+    elif [[ "$account" == "$PRIMA_PROD_ACCOUNT" ]]; then
+        echo "  - this is the prod account"
+    else
+        echo "  - prod lives in $PRIMA_PROD_ACCOUNT; this account is for your dev env"
+        if has_prod_profile && aws sts get-caller-identity --profile "$prod_profile" >/dev/null 2>&1; then
+            printf '  \033[32m✓\033[0m prod access through the prima-team role\n'
+        else
+            echo "  - no prod access yet (optional): send the prod owner your account ID ($account), then ./penv prod-access"
+        fi
+    fi
+    echo
+    if (( doctor_ok )); then
+        bold "all good"
+    else
+        die "fix the items marked ✗"
+    fi
+}
+
+# shellcheck source=infra/local/penv-local.sh
+source "$infra/local/penv-local.sh"
+
+main() {
+    local cmd="${1:-help}"
+    [[ $# -gt 0 ]] && shift
+    case "$cmd" in
+        help|-h|--help) cmd_help ;;
+        local)          cmd_local "$@" ;;
+        up)             cmd_up "$@" ;;
+        down)           cmd_down "$@" ;;
+        status)         cmd_status "$@" ;;
+        ssh)            cmd_ssh "$@" ;;
+        run)            cmd_run "$@" ;;
+        prod-plan)      cmd_prod plan "$@" ;;
+        prod-apply)     cmd_prod apply "$@" ;;
+        prod-destroy)   cmd_prod destroy "$@" ;;
+        prod-backup)    cmd_prod backup "$@" ;;
+        prod-stop)      cmd_prod stop "$@" ;;
+        prod-start)     cmd_prod start "$@" ;;
+        doctor)         cmd_doctor ;;
+        prod-access)    cmd_prod_access ;;
+        prod-restore)   cmd_prod restore "$@" ;;
+        models)         cmd_models "$@" ;;
+        bootstrap)      cmd_bootstrap ;;
+        *) die "unknown command '$cmd' (./penv help)" ;;
+    esac
+}
+
+main "$@"

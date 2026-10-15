@@ -1,0 +1,127 @@
+# Build the prima-node image, run the 3-node ring check against it, and publish it.
+#
+# Every push publishes ghcr.io/<org>/prima-node tagged with:
+#   <commit-sha>       the commit it was built from
+#   inputs-<hash>      a hash of the image's input files (infra/image-tag.sh); commits
+#                      with identical node code share it, which is what `./penv up` uses
+#   :main              on pushes to main (latest prod candidate)
+# Pull requests build and test but don't publish.
+#
+# amd64 only: GitHub's free arm64 runners aren't available for private repos, and
+# emulating arm64 to compile C++ takes too long. EC2 nodes are x86; Macs build locally.
+name: image
+
+on:
+  push:
+    paths:
+      - "src/**"
+      - "common/**"
+      - "ggml/**"
+      - "include/**"
+      - "examples/main/**"
+      - "tools/**"
+      - "Makefile"
+      - ".devops/prima-node.Dockerfile"
+      - ".dockerignore"
+      - "infra/node/**"
+      - "infra/local/ring-check.sh"
+      - ".github/workflows/image.yml"
+      - "infra/image-tag.sh"
+  pull_request:
+    paths:
+      - "src/**"
+      - "common/**"
+      - "ggml/**"
+      - "include/**"
+      - "examples/main/**"
+      - "tools/**"
+      - "Makefile"
+      - ".devops/prima-node.Dockerfile"
+      - ".dockerignore"
+      - "infra/node/**"
+      - "infra/local/ring-check.sh"
+      - ".github/workflows/image.yml"
+      - "infra/image-tag.sh"
+  workflow_dispatch:
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  TEST_MODEL_URL: https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf
+  TEST_MODEL: download/qwen2.5-0.5b-instruct-q4_k_m.gguf
+
+jobs:
+  build-test-push:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Content tag
+        id: inputs
+        run: echo "tag=$(infra/image-tag.sh)" >> "$GITHUB_OUTPUT"
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/prima-node
+          tags: |
+            type=sha,format=long,prefix=
+            type=raw,value=${{ steps.inputs.outputs.tag }}
+            type=ref,event=branch
+            type=raw,value=main,enable=${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: .devops/prima-node.Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: prima-node:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Cache test model
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.TEST_MODEL }}
+          key: test-model-${{ env.TEST_MODEL_URL }}
+
+      - name: Download test model
+        run: |
+          if [[ ! -f "$TEST_MODEL" ]]; then
+            mkdir -p "$(dirname "$TEST_MODEL")"
+            curl -fsSL -o "$TEST_MODEL" "$TEST_MODEL_URL"
+          fi
+
+      - name: 3-node ring check
+        run: infra/local/ring-check.sh prima-node:ci "$TEST_MODEL"
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push image
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: .devops/prima-node.Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha

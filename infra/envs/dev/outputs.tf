@@ -1,0 +1,23 @@
+output "env_name" {
+  value = module.env.env_name
+}
+
+output "nodes" {
+  value = module.env.nodes
+}
+
+output "ring" {
+  value = module.env.ring
+}
+
+output "results_bucket" {
+  value = module.env.results_bucket
+}
+
+output "image" {
+  value = module.env.image
+}
+
+output "settings" {
+  value = module.env.settings
+}

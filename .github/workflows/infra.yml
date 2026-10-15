@@ -1,0 +1,104 @@
+# Checks for infrastructure code.
+#   scripts, terraform: offline (no AWS credentials)
+#     - shellcheck + tests for node scripts and ./penv
+#     - terraform fmt, validate (no backend), and `terraform test` with mocked AWS
+#   plan: PRs only, once AWS is set up (repo variable AWS_PLAN_ROLE_ARN): read-only
+#     `terraform plan` against prod, posted as a PR comment
+name: infra
+
+on:
+  push:
+    paths:
+      - "infra/**"
+      - "penv"
+      - ".github/workflows/infra.yml"
+  pull_request:
+    paths:
+      - "infra/**"
+      - "penv"
+      - ".github/workflows/infra.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TF_VERSION: "1.16.5"
+  TF_IN_AUTOMATION: "1"
+
+jobs:
+  scripts:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: |
+          shellcheck -x penv infra/node/*.sh infra/node/tests/*.sh infra/local/*.sh infra/tests/*.sh
+      - name: Script tests
+        run: |
+          for t in infra/node/tests/test-*.sh infra/tests/test-*.sh; do
+            echo "== $t"; "$t"
+          done
+
+  terraform:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+      - name: fmt
+        run: terraform fmt -check -recursive -diff infra
+      - name: validate + test
+        run: |
+          set -euo pipefail
+          for dir in infra/bootstrap infra/modules/* infra/envs/*; do
+            [[ -n "$(ls "$dir"/*.tf 2>/dev/null)" ]] || continue
+            echo "::group::$dir"
+            terraform -chdir="$dir" init -backend=false -input=false
+            terraform -chdir="$dir" validate
+            if [[ -d "$dir/tests" ]]; then
+              terraform -chdir="$dir" test
+            fi
+            echo "::endgroup::"
+          done
+
+  plan:
+    if: github.event_name == 'pull_request' && vars.AWS_PLAN_ROLE_ARN != ''
+    needs: terraform
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: us-east-1
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - name: Plan prod
+        env:
+          # read-only role: don't take the state lock
+          TF_CLI_ARGS_plan: "-no-color -lock=false"
+          TF_CLI_ARGS_init: "-no-color"
+          PRIMA_GHCR_USER: ${{ vars.PRIMA_GHCR_USER }}
+        run: ./penv prod-plan TAG=${{ github.event.pull_request.head.sha }} 2>&1 | tee plan.txt || true
+      - name: Comment plan on PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "### Terraform plan for prod"
+            echo '<details><summary>Show plan</summary>'
+            echo
+            echo '```'
+            tail -c 60000 plan.txt
+            echo '```'
+            echo '</details>'
+          } > comment.md
+          gh pr comment ${{ github.event.pull_request.number }} --body-file comment.md
