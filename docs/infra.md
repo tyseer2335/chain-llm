@@ -236,7 +236,6 @@ For `terraform test`, run `terraform -chdir=<dir> init -backend=false` first.
 | Problem | Fix |
 |---|---|
 | Anything setup-related | `./penv doctor` |
-| `./penv run`: "still booting" or "command ... ended with status Failed" | Nodes need ~5 min after `./penv up`; wait and retry. If a node "finished booting with an ERROR", read the boot log `run` prints (or `./penv ssh <rank>`, then `sudo tail -50 /var/log/prima-bootstrap.log`). A `docker pull` that's denied or unauthorized means your GHCR token: store a new `read:packages` token, then `./penv down && ./penv up` |
 | `InvalidParameterCombination` / not eligible for Free Tier | Your Free Plan account can't launch that instance type. Use the provided profiles, or upgrade the account |
 | Spot request fails on `up` | `./penv up SPOT=0` |
 | `prod lives in ...` | You're signed in to your own account; prod commands only work in the prod account |

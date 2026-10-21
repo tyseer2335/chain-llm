@@ -212,46 +212,9 @@ ssm_run() {
             *) break ;;
         esac
     done
-    if [[ "$status" != "Success" ]]; then
-        # Show what actually went wrong on the node, not just the status
-        echo "── output from $id ──" >&2
-        aws ssm get-command-invocation --region "$PRIMA_REGION" --command-id "$cid" \
-            --instance-id "$id" --query '[StandardOutputContent, StandardErrorContent]' \
-            --output text 2>/dev/null | tail -n 25 >&2
-        die "command on $id ended with status $status (output above)"
-    fi
     aws ssm get-command-invocation --region "$PRIMA_REGION" --command-id "$cid" \
         --instance-id "$id" --query StandardOutputContent --output text
-}
-
-# Print READY, or NOT-READY <cloud-init status> followed by the end of the boot log
-# shellcheck disable=SC2016  # expanded on the node, not here
-node_readiness_cmd='if [ -f /var/lib/prima/ready ]; then echo READY; else
-echo "NOT-READY $(cloud-init status 2>/dev/null | sed -n "s/^status: *//p")";
-tail -n 15 /var/log/prima-bootstrap.log 2>/dev/null; fi'
-
-# require_nodes_ready <id>...: fail with a clear reason unless every node finished booting
-require_nodes_ready() {
-    local id out first r=0 problems=0
-    [[ -n "${PENV_DRY_RUN:-}" ]] && return
-    for id in "$@"; do
-        out="$(ssm_run "$id" "$node_readiness_cmd" 2>/dev/null || echo "NOT-READY unreachable")"
-        first="$(head -1 <<<"$out")"
-        if [[ "$first" != "READY" ]]; then
-            problems=$((problems + 1))
-            case "$first" in
-                *running*)
-                    info "rank $r ($id) is still booting (takes ~5 min after ./penv up)" ;;
-                *unreachable*)
-                    info "rank $r ($id) isn't reachable through Systems Manager yet (still starting?)" ;;
-                *)
-                    info "rank $r ($id) finished booting with an ERROR. End of its boot log:"
-                    tail -n +2 <<<"$out" | sed 's/^/    /' ;;
-            esac
-        fi
-        r=$((r + 1))
-    done
-    (( problems == 0 )) || die "not all nodes are ready. If one is still booting, wait and retry; if boot failed, see docs/infra.md#troubleshooting (often the GHCR token), then ./penv down && ./penv up"
+    [[ "$status" == "Success" ]] || die "command on $id ended with status $status"
 }
 
 # ------------------------------------------------------------------ commands
@@ -371,9 +334,6 @@ cmd_run() {
     [[ -n "${N_PREDICT:-}" ]]    && overrides+=" PRIMA_N_PREDICT=$N_PREDICT"
     [[ -n "${CTX:-}" ]]          && overrides+=" PRIMA_CTX=$CTX"
     [[ -n "${LAYER_WINDOW:-}" ]] && overrides+=" PRIMA_LAYER_WINDOW=$LAYER_WINDOW"
-
-    info "checking that all ${#ids[@]} nodes finished booting"
-    require_nodes_ready "${ids[@]}"
 
     info "starting workers"
     for (( r = ${#ids[@]} - 1; r >= 1; r-- )); do
