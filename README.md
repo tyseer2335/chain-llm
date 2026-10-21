@@ -72,9 +72,10 @@ Most of this repo is upstream prima.cpp / llama.cpp code. Our additions:
 .devops/prima-node.Dockerfile   # the image every node runs (one image for all ranks)
 infra/
   node/                         # scripts that run inside each node (start-ring, throttling, idle shutdown)
-  local/ring-check.sh           # 3-node ring smoke test on your laptop
-  bootstrap/  modules/  envs/   # Terraform for AWS (in progress)
-  profiles/                     # cluster presets (e.g. hetero-4)
+  local/                        # ./penv local: the ring on your laptop, and the CI ring check
+  bootstrap/  modules/  envs/   # Terraform for AWS
+  profiles/                     # cluster presets (e.g. hetero-4), each with a boot model
+  models.sh                     # model presets used by ./penv local models and ./penv models
 docs/infra-plan.md              # full infrastructure plan
 docs/infra.md                   # infrastructure guide: setup, daily use, troubleshooting
 penv                            # one command for everything (./penv help)
@@ -231,6 +232,13 @@ branch ─► local check ─► your dev env ─► PR + CI ─► merge ─►
    ./penv run PROMPT="..."  # run a prompt across the ring; log saved to S3
    ./penv down            # destroy it when you're done
    ```
+   **Other models:** each env can hold several models and switch between them without a rebuild:
+   ```bash
+   ./penv models load llama3.1-8b             # onto every node (presets, or any Hugging Face .gguf)
+   ./penv run MODEL=llama3.1-8b PROMPT="..."
+   ./penv models                              # what's in your library and on the nodes
+   ```
+   Add `ENV=prod` for prod. Details: [docs/infra.md#choosing-models](docs/infra.md#choosing-models).
 4. **Open a pull request.** CI builds the code, runs the 3-node ring check, and (for `infra/` changes) shows exactly what would change in prod.
 5. **Merge**, after a teammate reviews.
 6. **Deploy to prod:** when the team is ready, a teammate runs **Actions → deploy-prod → Run workflow**. Merging alone never changes prod.

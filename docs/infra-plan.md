@@ -216,3 +216,15 @@ The course's shared AWS credits didn't work out, so each teammate uses their own
 | — | `./penv doctor` checks tools, sign-in, bootstrap, token and instance-type eligibility; `SPOT=0`; `small-2` profile |
 
 **Deploy approval (Oct 14):** the org is on GitHub Free, where private-repo environments can't require reviewers. So `deploy-prod` is manual-only (Actions → Run workflow, from `main`) instead of automatic after merge with an approval gate.
+
+## 12. Change: models per environment (Oct 21)
+
+Testing on many models is part of the experiments, so a model is no longer fixed per env.
+
+| Before | Now |
+|---|---|
+| Each env runs only its profile's model; another model means a new profile and a rebuild | `./penv models load <model>` puts any model on a running env's nodes; `./penv run MODEL=` picks one per run |
+| Models bucket unused | It's the account's model library (`./penv models add`). Nodes boot and load from it when it has the model, else from Hugging Face |
+| Presets only for the local sandbox | One preset list (`infra/models.sh`) for local and AWS, plus `llama3.1-8b` |
+| 20 GB node disks | 40 GB, so several models fit |
+| Run metadata: image only | `meta.txt` records the image and the model |

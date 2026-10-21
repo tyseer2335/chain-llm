@@ -16,25 +16,8 @@ RING_PREFIX=prima-local
 RING_NET=prima-local
 RING_SUBNET=172.29.0
 
-# Short names for models known to work. ./penv local models add <name>
-local_preset_url() {
-    local hf="https://huggingface.co"
-    case "$1" in
-        qwen2.5-0.5b) echo "$hf/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf" ;;
-        qwen2.5-1.5b) echo "$hf/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf" ;;
-        qwen2.5-3b)   echo "$hf/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf" ;;
-        llama3.2-1b)  echo "$hf/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/main/Llama-3.2-1B-Instruct-Q4_K_M.gguf" ;;
-        llama3.2-3b)  echo "$hf/bartowski/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-Q4_K_M.gguf" ;;
-        *) return 1 ;;
-    esac
-}
-local_presets="qwen2.5-0.5b qwen2.5-1.5b qwen2.5-3b llama3.2-1b llama3.2-3b"
-local_preset_size() {
-    case "$1" in
-        qwen2.5-0.5b) echo "470 MB" ;; qwen2.5-1.5b) echo "1.1 GB" ;; qwen2.5-3b) echo "2.0 GB" ;;
-        llama3.2-1b) echo "770 MB" ;; llama3.2-3b) echo "1.9 GB" ;;
-    esac
-}
+# shellcheck source=infra/models.sh
+source "$infra/models.sh"
 
 # Resolve a model argument (preset name, file name, or path) to a local .gguf path
 local_model_path() {
@@ -42,7 +25,7 @@ local_model_path() {
     if [[ -f "$m" ]]; then echo "$m"; return; fi
     if [[ -f "$local_models/$m" ]]; then echo "$local_models/$m"; return; fi
     if [[ -f "$local_models/$m.gguf" ]]; then echo "$local_models/$m.gguf"; return; fi
-    if url="$(local_preset_url "$m")"; then
+    if url="$(model_preset_url "$m")"; then
         echo "$local_models/$(basename "$url")"
         return
     fi
@@ -87,12 +70,12 @@ local_models_cmd() {
             done
             (( found )) || echo "  (none)"
             bold "presets (./penv local models add <name>):"
-            for name in $local_presets; do
-                url="$(local_preset_url "$name")"
+            for name in $model_presets; do
+                url="$(model_preset_url "$name")"
                 if [[ -f "$local_models/$(basename "$url")" ]]; then
-                    printf '  %-14s %-8s downloaded\n' "$name" "$(local_preset_size "$name")"
+                    printf '  %-14s %-8s downloaded\n' "$name" "$(model_preset_size "$name")"
                 else
-                    printf '  %-14s %s\n' "$name" "$(local_preset_size "$name")"
+                    printf '  %-14s %s\n' "$name" "$(model_preset_size "$name")"
                 fi
             done
             echo "Any GGUF works too: ./penv local models add <huggingface-url | owner/repo:file.gguf>"
@@ -100,18 +83,7 @@ local_models_cmd() {
         add)
             target="${2:-}"
             [[ -n "$target" ]] || die "usage: ./penv local models add <preset | url | owner/repo:file.gguf>"
-            if url="$(local_preset_url "$target")"; then
-                :
-            elif [[ "$target" == https://* ]]; then
-                # Hugging Face page links use /blob/; downloads need /resolve/
-                local blob="/blob/" resolve="/resolve/"
-                url="${target/$blob/$resolve}"
-            elif [[ "$target" == */*:*.gguf ]]; then
-                url="https://huggingface.co/${target%%:*}/resolve/main/${target#*:}"
-            else
-                die "don't know '$target'; use a preset ($local_presets), a URL, or owner/repo:file.gguf"
-            fi
-            [[ "$url" == *.gguf ]] || die "that doesn't look like a .gguf file: $url"
+            url="$(model_url "$target")"
             dest="$local_models/$(basename "$url")"
             if [[ -f "$dest" ]]; then info "already have $(basename "$dest")"; return; fi
             mkdir -p "$local_models"

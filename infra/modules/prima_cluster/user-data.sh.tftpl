@@ -31,7 +31,10 @@ NODE_ENV
 chmod 0644 /etc/prima/node.env
 
 %{ if model_url != "" ~}
-curl -fL --retry 5 -o "/var/lib/prima/models/${model_file}" "${model_url}"
+# The boot model: from the account's model library if it has it (fast, inside AWS),
+# else from Hugging Face. More models: ./penv models load <model>
+aws s3 cp --region "${region}" --only-show-errors "s3://${models_bucket}/${model_file}" "/var/lib/prima/models/" \
+  || curl -fL --retry 5 -o "/var/lib/prima/models/${model_file}" "${model_url}"
 %{ else ~}
 aws s3 cp --region "${region}" "s3://${models_bucket}/${model}" "/var/lib/prima/models/"
 %{ endif ~}

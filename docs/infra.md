@@ -83,6 +83,26 @@ git push                      # if node code changed, CI builds a new image (~7 
 - **`PROFILE=small-2`** is a 2-node, ~$0.11/hour cluster for checking that the setup works.
 - **`PENV_DRY_RUN=1`** prints what a command would do without doing it.
 
+### Choosing models
+
+Every env (your dev env and prod) can hold several models and switch between them without being rebuilt. The profile's model is loaded when a node boots; load others onto the running env:
+
+```bash
+./penv models                          # your library, presets, and what's on each node
+./penv models load qwen2.5-3b          # put it on every node (23 s for this 2 GB model)
+./penv run MODEL=qwen2.5-3b PROMPT="Hello"
+./penv models rm qwen2.5-3b            # free node disk
+./penv models add llama3.1-8b          # optional: keep a copy in your library
+```
+
+- **A model** is a preset (`qwen2.5-0.5b`/`1.5b`/`3b`, `llama3.2-1b`/`3b`, `llama3.1-8b`), a Hugging Face URL, or `owner/repo:file.gguf`, the same as `./penv local models`. `add` also takes a local `.gguf` file.
+- **The library** is your account's `prima-models-<account>` bucket. `load` copies from it when it has the model (fast and free inside AWS), and otherwise downloads straight from Hugging Face on each node. Nodes also boot from the library copy when there is one. `add` copies through your computer, so it's only worth it for models you'll reuse.
+- **Add `ENV=prod`** to any of these to use prod and prod's library.
+- **Disk:** each node has 40 GB, enough for the boot model plus a few 8B models. `load` refuses if a model won't fit.
+- **Loaded models live on the node's disk.** `./penv down`, `./penv up` with a new image, or a spot dev node deleting itself when idle removes them, leaving only the boot model. To change the boot model, use another profile or edit its `model`/`model_url`.
+- **Which models fit.** A model bigger than the nodes' RAM still runs, because prima.cpp reads weights from disk as it needs them, but it's slow. `small-2` (4 GB + 2 GB) suits models up to 3B. For `llama3.1-8b`, use `hetero-4`, which boots with it.
+- **Every run records its model.** `./penv run` saves `meta.txt` next to the log in the results bucket, with the image and the model it used.
+
 Prod changes only when someone deploys it. After merging to `main` (which builds the `:main` image), a teammate goes to **Actions → deploy-prod → Run workflow**, or runs `./penv prod-apply` from `main`. Nothing deploys automatically.
 
 ## First-time setup (once per AWS account)
@@ -113,7 +133,7 @@ Each person, once:
    ./penv doctor
    ```
 
-You don't need to upload a model: the profiles download it from Hugging Face when a node boots. (`./penv models upload` still works if you remove `model_url` from a profile.)
+You don't need to upload a model: the profiles download it from Hugging Face when a node boots. See [Choosing models](#choosing-models) to use others.
 
 **Prod account only, once:** in GitHub, Settings → Secrets and variables → Actions → Variables: add `AWS_PLAN_ROLE_ARN` and `AWS_DEPLOY_ROLE_ARN` (bootstrap prints them) and `PRIMA_GHCR_USER` (owner of the GHCR token in the prod account). This is done for account `000000000000`. Deploys are manual (Actions → deploy-prod → Run workflow), because GitHub Free can't require reviewers on private-repo environments.
 
@@ -144,7 +164,7 @@ The role currently has `AdministratorAccess`, because `./penv prod-apply` create
 | `hetero-4` cluster, spot (dev) | ~$0.15/hour |
 | `small-2` cluster (checking the setup works) | ~$0.11/hour |
 | RDS database (prod) | ~$0.40/day |
-| Disks (4 × 20 GB) | ~$0.20/day per environment, even when stopped |
+| Disks (4 × 40 GB) | ~$0.43/day per environment, even when stopped |
 
 Prices are approximate on-demand rates in us-east-1 and include public IPv4 addresses ($0.005/hour each).
 
@@ -185,7 +205,7 @@ infra/
 2. pulls the node image using the GHCR token from SSM
 3. copies the host scripts out of the image
 4. writes `/etc/prima/node.env` (rank, neighbours' IPs, resource limits)
-5. downloads the model from S3
+5. copies the profile's model from the model library (S3), or from Hugging Face if it isn't there
 
 The image tag is part of the boot script, so **deploying a new image replaces the nodes** instead of patching them.
 
