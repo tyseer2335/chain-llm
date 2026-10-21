@@ -218,8 +218,15 @@ ssm_run() {
             *) break ;;
         esac
     done
-    aws ssm get-command-invocation --region "$PRIMA_REGION" --command-id "$cid" \
-        --instance-id "$id" --query StandardOutputContent --output text
+    local out attempt
+    for attempt in 1 2 3; do
+        out="$(aws ssm get-command-invocation --region "$PRIMA_REGION" --command-id "$cid" \
+            --instance-id "$id" --query StandardOutputContent --output text)"
+        # A failed command's output can show up a moment after its status does
+        [[ -n "$out" || "$status" == "Success" ]] && break
+        sleep 2
+    done
+    printf '%s\n' "$out"
     [[ "$status" == "Success" ]] || die "command on $id ended with status $status"
 }
 
@@ -459,13 +466,18 @@ on_all_nodes() {
     while IFS= read -r id; do ids+=("$id"); done < <(instance_ids)
     (( ${#ids[@]} > 0 )) || die "$env_label has no nodes (./penv up)"
     tmp="$(mktemp -d)"
+    # Refuse on a node that hasn't finished booting; show the node's errors too
+    local wrapped="if [ ! -f /var/lib/prima/ready ]; then
+        echo 'still booting (takes ~5 min after ./penv up; boot log: /var/log/prima-bootstrap.log)'; exit 1; fi
+        { $cmd
+        } 2>&1"
     for r in "${!ids[@]}"; do
-        ssm_run "${ids[$r]}" "$cmd" >"$tmp/$r" 2>&1 &
+        ssm_run "${ids[$r]}" "$wrapped" >"$tmp/$r" 2>&1 &
         pids+=($!)
     done
     for r in "${!ids[@]}"; do
         wait "${pids[$r]}" || failed=1
-        sed "s/^/  rank $r: /" "$tmp/$r"
+        sed -e "/^[[:space:]]*$/d" -e "s/^/  rank $r: /" "$tmp/$r"
     done
     rm -rf "$tmp"
     (( failed == 0 )) || die "failed on some nodes (output above)"

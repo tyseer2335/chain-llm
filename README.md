@@ -231,6 +231,13 @@ branch ─► local check ─► your dev env ─► PR + CI ─► merge ─►
    ./penv run PROMPT="..."  # run a prompt across the ring; log saved to S3
    ./penv down            # destroy it when you're done
    ```
+   **Other models:** each env can hold several models and switch between them without a rebuild:
+   ```bash
+   ./penv models load llama3.1-8b             # onto every node (presets, or any Hugging Face .gguf)
+   ./penv run MODEL=llama3.1-8b PROMPT="..."
+   ./penv models                              # what's in your library and on the nodes
+   ```
+   Add `ENV=prod` for prod. Details: [docs/infra.md#choosing-models](docs/infra.md#choosing-models).
 4. **Open a pull request.** CI builds the code, runs the 3-node ring check, and (for `infra/` changes) shows exactly what would change in prod.
 5. **Merge**, after a teammate reviews.
 6. **Deploy to prod:** when the team is ready, a teammate runs **Actions → deploy-prod → Run workflow**. Merging alone never changes prod.

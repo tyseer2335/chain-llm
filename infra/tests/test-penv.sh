@@ -74,7 +74,7 @@ expect "models add rejects non-GGUF files" "doesn't look like a .gguf" "$out"
 
 out="$(penv models load llama3.1-8b NAME=bob)"
 expect "models load targets your dev env" "workspace select -or-create bob" "$out"
-expect "models load runs on every node" "on i-dryrun1: .*Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf" "$out"
+expect "models load runs on every node" "rank 1: .*Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf" "$out"
 expect "models load falls back to Hugging Face" "curl -fsSL --retry 5 .*bartowski/Meta-Llama-3.1-8B-Instruct-GGUF" "$out"
 expect "models load checks free disk first" "not enough disk" "$out"
 
@@ -97,7 +97,7 @@ expect "models rejects unknown subcommands" "usage: ./penv models" "$out"
 
 out="$(penv run NAME=bob MODEL=qwen2.5-3b)"
 expect "run MODEL= accepts presets and checks the nodes have it" \
-    "on i-dryrun0: \[ -f /var/lib/prima/models/qwen2.5-3b-instruct-q4_k_m.gguf \]" "$out"
+    "rank 0: .*\[ -f /var/lib/prima/models/qwen2.5-3b-instruct-q4_k_m.gguf \]" "$out"
 
 out="$(penv up NAME=bob TAG=abc SPOT=0)"
 expect "up SPOT=0 uses on-demand nodes" "spot=false" "$out"
