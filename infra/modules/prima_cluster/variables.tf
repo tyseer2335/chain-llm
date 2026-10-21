@@ -97,9 +97,9 @@ variable "postgres_version" {
 }
 
 variable "disk_gb" {
-  description = "Root volume size per node (Docker data + models)"
+  description = "Root volume size per node (Docker data + models; room for several 8B models)"
   type        = number
-  default     = 20
+  default     = 40
 }
 
 variable "backups" {

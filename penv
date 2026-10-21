@@ -15,6 +15,9 @@ if [[ -f "$infra/penv.local.conf" ]]; then
     source "$infra/penv.local.conf"
 fi
 
+# shellcheck source=infra/models.sh
+source "$infra/models.sh"
+
 bold() { printf '\033[1m%s\033[0m\n' "$*"; }
 info() { printf '→ %s\n' "$*"; }
 die()  { printf 'penv: %s\n' "$*" >&2; exit 1; }
@@ -183,7 +186,10 @@ select_env() {
     esac
 }
 
-instance_ids() { tf_output instance_ids | jq -r '.[]'; }
+instance_ids() {
+    if [[ -n "${PENV_DRY_RUN:-}" ]]; then printf '%s\n' i-dryrun0 i-dryrun1; return; fi
+    tf_output instance_ids | jq -r '.[]'
+}
 
 confirm() {
     local reply
@@ -241,10 +247,20 @@ Your dev environment (dev-<you>):
   ./penv up [PROFILE=hetero-4]       create/update it with the image for your current commit
   ./penv status                      nodes, ring, uptime and rough cost
   ./penv ssh <rank>                  shell on a node (AWS Session Manager; no SSH keys)
-  ./penv run [PROMPT=...]            run one prompt across the ring; output saved to S3
+  ./penv run [PROMPT=...] [MODEL=...] run one prompt across the ring; output saved to S3
   ./penv down                        destroy it
 
-  Add ENV=prod to status / ssh / run to target prod.
+Models on AWS (any env; add ENV=prod for prod):
+  ./penv models                      your library, presets, and what's on the nodes
+  ./penv models load <model>         put a model on every node (from the library, else
+                                     Hugging Face); then ./penv run MODEL=<model>
+  ./penv models rm <model>           remove it from the nodes (frees disk)
+  ./penv models add <model | file>   keep a copy in your library (s3://prima-models-<account>)
+                                     so loads and boots don't depend on Hugging Face
+    <model>: a preset (qwen2.5-0.5b/1.5b/3b, llama3.2-1b/3b, llama3.1-8b),
+             a Hugging Face URL, or owner/repo:file.gguf
+
+  Add ENV=prod to status / ssh / run / models to target prod.
 
 Prod (shared; asks for confirmation):
   ./penv prod-plan [TAG=<sha>]       show what would change
@@ -258,8 +274,6 @@ Setup:
   ./penv doctor                      check tools, AWS sign-in, bootstrap and settings
   ./penv prod-access                 let your own AWS account work on prod (teammates)
   ./penv bootstrap                   one-time setup of your AWS account (once per account)
-  ./penv models upload <file.gguf>   upload a model to your models bucket (profiles can
-                                     also download straight from Hugging Face)
 
 Options: PROFILE=  TAG=  NAME=<dev name>  SPOT=0  MODEL=  PROMPT=  N_PREDICT=  LAYER_WINDOW=
          PENV_DRY_RUN=1 prints commands instead of running them; PENV_YES=1 skips prompts
@@ -330,7 +344,13 @@ cmd_run() {
     while IFS= read -r id; do ids+=("$id"); done < <(instance_ids)
     (( ${#ids[@]} >= 2 )) || die "$env_label has no running cluster (./penv up)"
 
-    [[ -n "${MODEL:-}" ]]        && overrides+=" PRIMA_MODEL=/models/$MODEL"
+    if [[ -n "${MODEL:-}" ]]; then
+        local file q_file
+        file="$(model_file "$MODEL")"; q_file="$(printf '%q' "$file")"
+        overrides+=" PRIMA_MODEL=/models/$q_file"
+        info "checking every node has $file"
+        on_all_nodes "[ -f $node_models_dir/$q_file ] && echo ok || { echo 'not loaded; run ./penv models load $MODEL${ENV:+ ENV=$ENV}'; exit 1; }"
+    fi
     [[ -n "${N_PREDICT:-}" ]]    && overrides+=" PRIMA_N_PREDICT=$N_PREDICT"
     [[ -n "${CTX:-}" ]]          && overrides+=" PRIMA_CTX=$CTX"
     [[ -n "${LAYER_WINDOW:-}" ]] && overrides+=" PRIMA_LAYER_WINDOW=$LAYER_WINDOW"
@@ -414,11 +434,172 @@ cmd_prod() {
     esac
 }
 
+# ------------------------------------------------------------------ models (AWS)
+#
+# Each AWS account has a model library (the prima-models-<account> bucket). Models are
+# loaded onto a running env's nodes into /var/lib/prima/models, from the library if it
+# has them (fast, inside AWS), else straight from Hugging Face.
+
+models_usage="usage: ./penv models [list | add <model> | load <model> | rm <model>] [ENV=prod]
+  <model> is a preset ($model_presets),
+  a Hugging Face URL, owner/repo:file.gguf, or (add only) a local .gguf file"
+
+models_bucket() { echo "prima-models-$(account_id)"; }
+node_models_dir=/var/lib/prima/models
+
+in_library() {
+    [[ -n "${PENV_DRY_RUN:-}" ]] && return 1
+    aws s3api head-object --region "$PRIMA_REGION" --bucket "$(models_bucket)" --key "$1" >/dev/null 2>&1
+}
+
+# on_all_nodes <shell command>: run it on every node of the selected env at once and
+# print each node's output; fails if any node failed
+on_all_nodes() {
+    local cmd="$1" ids=() id r tmp failed=0 pids=()
+    while IFS= read -r id; do ids+=("$id"); done < <(instance_ids)
+    (( ${#ids[@]} > 0 )) || die "$env_label has no nodes (./penv up)"
+    tmp="$(mktemp -d)"
+    for r in "${!ids[@]}"; do
+        ssm_run "${ids[$r]}" "$cmd" >"$tmp/$r" 2>&1 &
+        pids+=($!)
+    done
+    for r in "${!ids[@]}"; do
+        wait "${pids[$r]}" || failed=1
+        sed "s/^/  rank $r: /" "$tmp/$r"
+    done
+    rm -rf "$tmp"
+    (( failed == 0 )) || die "failed on some nodes (output above)"
+}
+
+models_list() {
+    parse_kv "$@"
+    need terraform
+    select_env
+    bold "library (s3://$(models_bucket)):"
+    if [[ -n "${PENV_DRY_RUN:-}" ]]; then
+        run aws s3 ls --region "$PRIMA_REGION" --human-readable "s3://$(models_bucket)/"
+    else
+        aws s3 ls --region "$PRIMA_REGION" --human-readable "s3://$(models_bucket)/" \
+            | awk '{printf "  %-50s %s %s\n", $5, $3, $4} END {if (NR == 0) print "  (empty)"}'
+    fi
+    bold "presets:"
+    local name
+    for name in $model_presets; do printf '  %-14s %s\n' "$name" "$(model_preset_size "$name")"; done
+    bold "on $env_label's nodes (* = loaded at boot, the default for ./penv run):"
+    # shellcheck disable=SC2016  # expanded on the node
+    on_all_nodes ". /etc/prima/node.env; cd $node_models_dir
+        for f in *.gguf; do [ -f \"\$f\" ] || continue
+            mark=' '; [ \"\$PRIMA_MODEL\" = \"/models/\$f\" ] && mark='*'
+            echo \"\$mark \$f \$(du -h \"\$f\" | cut -f1)\"; done
+        echo \"  \$(df -h --output=avail . | tail -1 | tr -d ' ') disk free\""
+}
+
+models_add() {
+    local target="${1:-}" file url
+    [[ -n "$target" ]] || die "$models_usage"
+    shift
+    parse_kv "$@"
+    [[ "${ENV:-dev}" == "prod" ]] && require_prod_account
+    if [[ -f "$target" || "$target" == */*.gguf && "$target" != *:* && "$target" != https://* ]]; then
+        [[ -f "$target" || -n "${PENV_DRY_RUN:-}" ]] || die "no such file: $target"
+        run aws s3 cp --region "$PRIMA_REGION" "$target" "s3://$(models_bucket)/$(basename "$target")"
+        return
+    fi
+    url="$(model_url "$target")"
+    file="$(basename "$url")"
+    if in_library "$file"; then info "already in the library: $file"; return; fi
+    if [[ -f "$local_models/$file" ]]; then
+        info "uploading your local copy (download/$file)"
+        run aws s3 cp --region "$PRIMA_REGION" "$local_models/$file" "s3://$(models_bucket)/$file"
+    elif [[ -n "${PENV_DRY_RUN:-}" ]]; then
+        printf '[dry-run] curl -fL %q | aws s3 cp - %q\n' "$url" "s3://$(models_bucket)/$file"
+    else
+        info "copying $file from Hugging Face into s3://$(models_bucket) (through this computer)"
+        if ! curl -fL --progress-bar "$url" | aws s3 cp --region "$PRIMA_REGION" - "s3://$(models_bucket)/$file"; then
+            # Don't leave a half-uploaded model behind
+            aws s3 rm --region "$PRIMA_REGION" "s3://$(models_bucket)/$file" >/dev/null 2>&1 || true
+            die "copy failed: $url"
+        fi
+    fi
+    info "in the library; load it onto an env with: ./penv models load $target"
+}
+
+models_load() {
+    local target="${1:-}" file url="" from_library=0
+    [[ -n "$target" ]] || die "$models_usage"
+    shift
+    parse_kv "$@"
+    need terraform
+    select_env
+    file="$(model_file "$target")"
+    # A bare file name can only come from the library
+    [[ "$target" == *.gguf && "$target" != */* ]] || url="$(model_url "$target")"
+    if in_library "$file"; then
+        from_library=1
+    elif [[ -z "$url" && -z "${PENV_DRY_RUN:-}" ]]; then
+        die "$file isn't in the library (./penv models list); give a preset or URL instead"
+    fi
+    if (( from_library )); then info "loading $file onto $env_label from the library"
+    else info "loading $file onto $env_label from Hugging Face"; fi
+    local f q_file q_url
+    q_file="$(printf '%q' "$file")"; q_url="$(printf '%q' "$url")"
+    f="$node_models_dir/$q_file"
+    # shellcheck disable=SC2016  # expanded on the node
+    on_all_nodes "set -e; f=$f
+        if [ -f \"\$f\" ]; then echo 'already loaded'; exit 0; fi
+        if [ $from_library = 1 ]; then
+            need=\$(aws s3api head-object --region $PRIMA_REGION --bucket $(models_bucket) --key $q_file --query ContentLength --output text)
+        else
+            need=\$(curl -sIL $q_url | awk 'tolower(\$1) == \"content-length:\" {n = \$2} END {print n + 0}' | tr -d '\r')
+        fi
+        free=\$(df -B1 --output=avail $node_models_dir | tail -1)
+        if [ \"\$need\" -gt \$((free - 1073741824)) ]; then
+            echo \"not enough disk: needs \$((need >> 20)) MB, \$((free >> 20)) MB free. Remove a model with ./penv models rm <model>\"
+            exit 1
+        fi
+        if [ $from_library = 1 ]; then
+            aws s3 cp --region $PRIMA_REGION --only-show-errors s3://$(models_bucket)/$q_file \"\$f.part\"
+        else
+            curl -fsSL --retry 5 -o \"\$f.part\" $q_url || { rm -f \"\$f.part\"; echo 'download failed'; exit 1; }
+        fi
+        mv \"\$f.part\" \"\$f\"
+        echo \"loaded (\$(du -h \"\$f\" | cut -f1)), \$(df -h --output=avail $node_models_dir | tail -1 | tr -d ' ') disk left\""
+    local hint=""; [[ "${ENV:-dev}" == "prod" ]] && hint=" ENV=prod"
+    info "run it with: ./penv run MODEL=$target$hint PROMPT=\"...\""
+}
+
+models_rm() {
+    local target="${1:-}" file q_file
+    [[ -n "$target" ]] || die "$models_usage"
+    shift
+    parse_kv "$@"
+    need terraform
+    select_env
+    file="$(model_file "$target")"
+    q_file="$(printf '%q' "$file")"
+    info "removing $file from $env_label's nodes (the library copy stays)"
+    # shellcheck disable=SC2016  # expanded on the node
+    on_all_nodes ". /etc/prima/node.env; f=$node_models_dir/$q_file
+        if docker ps -q | xargs -r docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' | grep -qxF \"PRIMA_MODEL=/models/$q_file\"; then
+            echo 'in use by a running ring; wait for the run to finish'; exit 1
+        fi
+        if [ ! -f \"\$f\" ]; then echo 'not loaded'; exit 0; fi
+        rm -f \"\$f\"; echo removed
+        [ \"\$PRIMA_MODEL\" != \"/models/$q_file\" ] || echo \"note: this was the boot model; ./penv run now needs MODEL=\""
+}
+
 cmd_models() {
-    [[ "${1:-}" == "upload" && -n "${2:-}" ]] || die "usage: ./penv models upload <file.gguf>"
-    need aws
-    [[ -f "$2" || -n "${PENV_DRY_RUN:-}" ]] || die "no such file: $2"
-    run aws s3 cp --region "$PRIMA_REGION" "$2" "s3://prima-models-$(account_id)/$(basename "$2")"
+    local sub="${1:-list}"
+    [[ $# -gt 0 ]] && shift
+    need aws jq
+    case "$sub" in
+        list)   models_list "$@" ;;
+        add)    models_add "$@" ;;
+        upload) models_add "$@" ;;  # older name
+        load)   models_load "$@" ;;
+        rm)     models_rm "$@" ;;
+        *)      die "$models_usage" ;;
+    esac
 }
 
 cmd_bootstrap() {

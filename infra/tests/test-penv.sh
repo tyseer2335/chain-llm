@@ -65,6 +65,40 @@ expect "prod-destroy needs typed confirmation" "cancelled" "$out"
 out="$(penv models upload /tmp/llama.gguf)"
 expect "models upload goes to the models bucket" "s3://prima-models-123456789012/llama.gguf" "$out"
 
+out="$(penv models add qwen2.5-3b)"
+expect "models add copies a preset from Hugging Face into the library" \
+    "curl -fL https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf \| aws s3 cp - s3://prima-models-123456789012/qwen2.5-3b-instruct-q4_k_m.gguf" "$out"
+
+out="$(penv models add https://example.com/readme.md)"
+expect "models add rejects non-GGUF files" "doesn't look like a .gguf" "$out"
+
+out="$(penv models load llama3.1-8b NAME=bob)"
+expect "models load targets your dev env" "workspace select -or-create bob" "$out"
+expect "models load runs on every node" "on i-dryrun1: .*Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf" "$out"
+expect "models load falls back to Hugging Face" "curl -fsSL --retry 5 .*bartowski/Meta-Llama-3.1-8B-Instruct-GGUF" "$out"
+expect "models load checks free disk first" "not enough disk" "$out"
+
+out="$(penv models load bartowski/Llama-3.2-3B-Instruct-GGUF:Llama-3.2-3B-Instruct-Q4_K_M.gguf ENV=prod)"
+expect "models load ENV=prod targets prod" "envs/prod init" "$out"
+
+out="$(penv models load nonsense NAME=bob)"
+expect "models load rejects unknown models" "don't know 'nonsense'" "$out"
+
+out="$(penv models rm qwen2.5-3b NAME=bob)"
+expect "models rm removes the file from the nodes" "rm -f \"\\\$f\"" "$out"
+expect "models rm refuses while a ring uses the model" "in use by a running ring" "$out"
+
+out="$(penv models list NAME=bob)"
+expect "models list shows the library" "s3://prima-models-123456789012/" "$out"
+expect "models list shows what's on the nodes" "on dev-bob's nodes" "$out"
+
+out="$(penv models frob)"
+expect "models rejects unknown subcommands" "usage: ./penv models" "$out"
+
+out="$(penv run NAME=bob MODEL=qwen2.5-3b)"
+expect "run MODEL= accepts presets and checks the nodes have it" \
+    "on i-dryrun0: \[ -f /var/lib/prima/models/qwen2.5-3b-instruct-q4_k_m.gguf \]" "$out"
+
 out="$(penv up NAME=bob TAG=abc SPOT=0)"
 expect "up SPOT=0 uses on-demand nodes" "spot=false" "$out"
 

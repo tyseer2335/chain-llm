@@ -51,7 +51,7 @@ variable "image" {
 
 variable "disk_gb" {
   type    = number
-  default = 20
+  default = 40
 }
 
 variable "postgres_version" {
