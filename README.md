@@ -13,14 +13,15 @@ This is our CSC490 (Fall 2026) project. We build on [prima.cpp](https://github.c
 1. [The idea in one minute](#the-idea-in-one-minute)
 2. [How prima.cpp works](#how-primacpp-works)
 3. [Repository layout](#repository-layout)
-4. [Team member setup](#team-member-setup)
-5. [Quick start (local, 5 minutes)](#quick-start-local-5-minutes)
-6. [Our environments: dev and prod](#our-environments-dev-and-prod)
-7. [Development workflow](#development-workflow)
-8. [How prod works](#how-prod-works)
-9. [Team rules](#team-rules)
-10. [Project status](#project-status)
-11. [Credits and license](#credits-and-license)
+4. [Architecture](#architecture)
+5. [Team member setup](#team-member-setup)
+6. [Quick start (local, 5 minutes)](#quick-start-local-5-minutes)
+7. [Our environments: dev and prod](#our-environments-dev-and-prod)
+8. [Development workflow](#development-workflow)
+9. [How prod works](#how-prod-works)
+10. [Team rules](#team-rules)
+11. [Project status](#project-status)
+12. [Credits and license](#credits-and-license)
 
 ---
 
@@ -79,6 +80,123 @@ docs/infra-plan.md              # full infrastructure plan
 docs/infra.md                   # infrastructure guide: setup, daily use, troubleshooting
 penv                            # one command for everything (./penv help)
 ```
+
+## Architecture
+
+Three pictures: where everything lives, what's inside one environment, and what happens when you run a prompt.
+
+### The big picture
+
+```mermaid
+flowchart TB
+    subgraph laptop["Your laptop"]
+        penv["./penv"] --> sandbox["Local sandbox<br/>2–4 Docker containers, free"]
+    end
+
+    subgraph github["GitHub: UofT-CSC490-F2026/prima-batched"]
+        repo["Repo and PRs"] --> actions["GitHub Actions<br/>build and test every push"]
+        actions --> ghcr[("GHCR<br/>prima-node image")]
+    end
+
+    subgraph aws["AWS"]
+        subgraph prodacct["Prod owner's account (000000000000)"]
+            prod["prod<br/>4 nodes, on-demand, RDS"]
+            pdev["dev-prithviseran<br/>4 nodes, spot"]
+        end
+        subgraph teamacct["Each teammate's own account"]
+            tdev["dev-NAME<br/>4 nodes, spot"]
+        end
+    end
+
+    laptop -- "git push" --> github
+    laptop -- "./penv up · run · models · prod-*" --> aws
+    actions -- "deploy-prod (manual)" --> prod
+    ghcr -. "nodes pull the image at boot" .-> aws
+```
+
+- **Code goes to GitHub, machines run on AWS.** CI builds one Docker image (`prima-node`) per code version, and every node of every env runs it.
+- **Each teammate has their own AWS account** with its own $100 of credits, and runs their dev env there.
+- **Every account has the same one-time setup** (`./penv bootstrap`): a bucket for Terraform state, a model library, a budget alert and the GHCR pull token. The prod account also has the backups bucket and the roles CI uses.
+- **Prod lives in one account.** Teammates reach it by assuming the `prima-team` role from their own account (`./penv prod-access`), so nobody shares AWS keys.
+- **CI never deploys by itself.** On a PR, it shows what would change in prod. Prod changes only when someone runs `deploy-prod` or `./penv prod-apply`.
+
+### Inside one environment
+
+Dev and prod are built from the same Terraform module and profile, so this picture is the same for both. Where they differ, the box says so (dev: / prod:).
+
+```mermaid
+flowchart TB
+    subgraph vpc["VPC 10.42.0.0/16, one per environment (no inbound internet access)"]
+        subgraph ring["Ring: each rank sends activations to the next"]
+            n0["rank 0 · desktop<br/>10.42.1.10 · m7i-flex.large<br/>master: takes the prompt"]
+            n1["rank 1 · laptop1<br/>10.42.1.11 · m7i-flex.large"]
+            n2["rank 2 · laptop2<br/>10.42.1.12 · c7i-flex.large"]
+            n3["rank 3 · phone<br/>10.42.1.13 · t3.small"]
+            n0 --> n1 --> n2 --> n3 --> n0
+        end
+        db[("Postgres<br/>dev: container on rank 0<br/>prod: RDS")]
+    end
+
+    ssm["AWS Systems Manager<br/>./penv ssh · run · models"]
+    models[("Model library<br/>s3://prima-models-ACCOUNT")]
+    results[("Results bucket<br/>run logs")]
+    backups[("Backups bucket<br/>outside the env")]
+
+    ssm -.-> ring
+    models -. "boot model + ./penv models load" .-> ring
+    n0 -- "each run's log" --> results
+    db -. "prod only: nightly pg_dump, restore on rebuild" .-> backups
+```
+
+**One node, up close.** Each box in the ring is an EC2 instance running one Docker container from the `prima-node` image:
+
+```mermaid
+flowchart LR
+    subgraph ec2["EC2 instance (one ring node)"]
+        disk[("/var/lib/prima/models<br/>40 GB disk, several models")]
+        env["/etc/prima/node.env<br/>rank, neighbours, limits"]
+        subgraph container["prima-node container"]
+            prima["llama-cli / llama-server<br/>prima.cpp, built with HiGHS"]
+        end
+        idle["idle-shutdown timer (dev)"]
+    end
+    disk -- "mounted read-only as /models, mmap'd" --> prima
+    env --> container
+    limits["Limits that make it act like a home device:<br/>memory · CPU · disk read speed · Wi-Fi delay and bandwidth"] -.-> container
+```
+
+- **Simulated home devices.** AWS machines are all fast and alike, so each container gets limits from the profile (`infra/profiles/hetero-4.tfvars`): the "phone" has 1 GB of RAM, 1 CPU, a slow disk and the worst link. The network limits apply only to ring traffic, so downloads stay fast.
+- **Models live on each node's disk.** Every node keeps its own copy, and prima.cpp memory-maps it, reading only its share of the layers. The profile's model is loaded at boot, and `./penv models load` adds others.
+- **No SSH keys or open ports.** `./penv` reaches nodes through AWS Systems Manager, and nodes accept ring traffic only from nodes in the same env.
+
+### What happens when you run a prompt
+
+```mermaid
+sequenceDiagram
+    actor you as You
+    participant penv as ./penv
+    participant ssm as AWS Systems Manager
+    participant w as Ranks 1–3
+    participant r0 as Rank 0
+    participant s3 as Results bucket
+
+    you->>penv: ./penv run MODEL=qwen2.5-3b PROMPT="..."
+    penv->>ssm: check every node has the model
+    penv->>ssm: start the workers
+    ssm->>w: launch.sh: start container, wait for rank 0
+    penv->>ssm: start rank 0 with the prompt
+    ssm->>r0: launch.sh: start container
+    r0->>w: Halda: profile every device, assign layers
+    loop each token
+        r0->>w: activations around the ring
+        w->>r0: back to rank 0
+    end
+    r0->>s3: save the full log
+    r0-->>penv: output (through Systems Manager)
+    penv-->>you: output, tokens/s, log location
+```
+
+`./penv up` does the setup part: Terraform creates the network, permissions and machines. Each node then installs Docker, pulls the image, writes `node.env` and fetches the profile's model (about 5 minutes). Details are in [docs/infra.md](docs/infra.md#how-it-works).
 
 ## Team member setup
 
