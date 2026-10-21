@@ -218,8 +218,8 @@ ssm_run() {
             *) break ;;
         esac
     done
-    local out attempt
-    for attempt in 1 2 3; do
+    local out _
+    for _ in 1 2 3; do
         out="$(aws ssm get-command-invocation --region "$PRIMA_REGION" --command-id "$cid" \
             --instance-id "$id" --query StandardOutputContent --output text)"
         # A failed command's output can show up a moment after its status does
@@ -623,9 +623,9 @@ cmd_bootstrap() {
     local vars=(-var="enable_github_oidc=$oidc" -var="monthly_budget_usd=${PRIMA_BUDGET_USD:-100}")
     [[ -n "$email" ]] && vars+=(-var="budget_emails=[\"$email\"]")
     if [[ "$oidc" == "true" ]]; then
-        local id ids=""
-        for id in $PRIMA_TEAM_ACCOUNTS; do ids+="${ids:+,}\"$id\""; done
-        vars+=(-var="team_account_ids=[$ids]")
+        local id team_ids=""
+        for id in $PRIMA_TEAM_ACCOUNTS; do team_ids+="${team_ids:+,}\"$id\""; done
+        vars+=(-var="team_account_ids=[$team_ids]")
     fi
     [[ -n "${PENV_YES:-}" ]] && vars+=(-auto-approve)
 
