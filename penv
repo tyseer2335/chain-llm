@@ -361,6 +361,8 @@ cmd_run() {
     [[ -n "${N_PREDICT:-}" ]]    && overrides+=" PRIMA_N_PREDICT=$N_PREDICT"
     [[ -n "${CTX:-}" ]]          && overrides+=" PRIMA_CTX=$CTX"
     [[ -n "${LAYER_WINDOW:-}" ]] && overrides+=" PRIMA_LAYER_WINDOW=$LAYER_WINDOW"
+    local run_model=""  # recorded in the run's meta.txt; empty means the boot model
+    [[ -n "${MODEL:-}" ]] && run_model="/models/$(model_file "$MODEL")"
 
     info "starting workers"
     for (( r = ${#ids[@]} - 1; r >= 1; r-- )); do
@@ -371,12 +373,12 @@ cmd_run() {
     stamp="$(date -u +%Y%m%dT%H%M%SZ)"
     key="runs/${stamp}"
     # shellcheck disable=SC2016  # expanded on the node, not here
-    out="$(ssm_run "${ids[0]}" "set -a; . /etc/prima/node.env; set +a
+    out="$(ssm_run "${ids[0]}" "set -a; . /etc/prima/node.env; set +a; run_model=$(printf '%q' "$run_model")
         /opt/prima/node/launch.sh --detach$overrides $(printf '%q' "PRIMA_PROMPT=${PROMPT:-What is edge AI?}")
         docker wait prima-0 >/dev/null
         docker logs prima-0 > /tmp/rank0.log 2>&1
         aws s3 cp --region \$PRIMA_REGION /tmp/rank0.log s3://\$PRIMA_RESULTS_BUCKET/$key/rank0.log >/dev/null
-        printf 'image=%s\n' \"\$PRIMA_IMAGE\" | aws s3 cp --region \$PRIMA_REGION - s3://\$PRIMA_RESULTS_BUCKET/$key/meta.txt >/dev/null
+        printf 'image=%s\nmodel=%s\n' \"\$PRIMA_IMAGE\" \"\${run_model:-\$PRIMA_MODEL}\" | aws s3 cp --region \$PRIMA_REGION - s3://\$PRIMA_RESULTS_BUCKET/$key/meta.txt >/dev/null
         grep -E 'Using window size|eval time' /tmp/rank0.log; echo ---; tail -c 2000 /tmp/rank0.log | grep -v llama_perf || true")"
     printf '%s\n' "$out"
     info "full log: s3://$(tf_output results_bucket | jq -r .)/$key/rank0.log"
