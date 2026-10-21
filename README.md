@@ -73,9 +73,10 @@ Most of this repo is upstream prima.cpp / llama.cpp code. Our additions:
 .devops/prima-node.Dockerfile   # the image every node runs (one image for all ranks)
 infra/
   node/                         # scripts that run inside each node (start-ring, throttling, idle shutdown)
-  local/ring-check.sh           # 3-node ring smoke test on your laptop
-  bootstrap/  modules/  envs/   # Terraform for AWS (in progress)
-  profiles/                     # cluster presets (e.g. hetero-4)
+  local/                        # ./penv local: the ring on your laptop, and the CI ring check
+  bootstrap/  modules/  envs/   # Terraform for AWS
+  profiles/                     # cluster presets (e.g. hetero-4), each with a boot model
+  models.sh                     # model presets used by ./penv local models and ./penv models
 docs/infra-plan.md              # full infrastructure plan
 docs/infra.md                   # infrastructure guide: setup, daily use, troubleshooting
 penv                            # one command for everything (./penv help)

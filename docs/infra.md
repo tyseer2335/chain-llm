@@ -89,7 +89,7 @@ Every env (your dev env and prod) can hold several models and switch between the
 
 ```bash
 ./penv models                          # your library, presets, and what's on each node
-./penv models load qwen2.5-3b          # put it on every node (~1 min for 8B)
+./penv models load qwen2.5-3b          # put it on every node (23 s for this 2 GB model)
 ./penv run MODEL=qwen2.5-3b PROMPT="Hello"
 ./penv models rm qwen2.5-3b            # free node disk
 ./penv models add llama3.1-8b          # optional: keep a copy in your library
@@ -100,7 +100,8 @@ Every env (your dev env and prod) can hold several models and switch between the
 - **Add `ENV=prod`** to any of these to use prod and prod's library.
 - **Disk:** each node has 40 GB, enough for the boot model plus a few 8B models. `load` refuses if a model won't fit.
 - **Loaded models live on the node's disk.** `./penv down`, `./penv up` with a new image, or a spot dev node deleting itself when idle removes them, leaving only the boot model. To change the boot model, use another profile or edit its `model`/`model_url`.
-- **Official prod runs** should name the model explicitly (`MODEL=`), so each result says which model made it.
+- **Which models fit.** A model bigger than the nodes' RAM still runs, because prima.cpp reads weights from disk as it needs them, but it's slow. `small-2` (4 GB + 2 GB) suits models up to 3B. For `llama3.1-8b`, use `hetero-4`, which boots with it.
+- **Every run records its model.** `./penv run` saves `meta.txt` next to the log in the results bucket, with the image and the model it used.
 
 Prod changes only when someone deploys it. After merging to `main` (which builds the `:main` image), a teammate goes to **Actions → deploy-prod → Run workflow**, or runs `./penv prod-apply` from `main`. Nothing deploys automatically.
 
