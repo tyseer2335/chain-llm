@@ -92,6 +92,9 @@ out="$(penv models list NAME=bob)"
 expect "models list shows the library" "s3://prima-models-123456789012/" "$out"
 expect "models list shows what's on the nodes" "on dev-bob's nodes" "$out"
 
+out="$(penv models ENV=prod)"
+expect "models ENV=prod lists prod's models" "on prod's nodes" "$out"
+
 out="$(penv models frob)"
 expect "models rejects unknown subcommands" "usage: ./penv models" "$out"
 

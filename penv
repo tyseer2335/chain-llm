@@ -604,7 +604,8 @@ models_rm() {
 
 cmd_models() {
     local sub="${1:-list}"
-    [[ $# -gt 0 ]] && shift
+    # `./penv models ENV=prod` means list
+    if [[ "$sub" == *=* ]]; then sub=list; else [[ $# -gt 0 ]] && shift; fi
     need aws jq
     case "$sub" in
         list)   models_list "$@" ;;
