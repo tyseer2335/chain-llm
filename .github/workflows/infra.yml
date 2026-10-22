@@ -34,6 +34,11 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck -x penv infra/*.sh infra/node/*.sh infra/node/tests/*.sh infra/local/*.sh infra/tests/*.sh
+      - name: Node scripts are executable
+        # Nodes run these directly; db-env.sh is only sourced
+        run: |
+          bad=$(find infra/node -name '*.sh' ! -name db-env.sh ! -perm -u+x)
+          [ -z "$bad" ] || { echo "not executable (git update-index --chmod=+x):"; echo "$bad"; exit 1; }
       - name: Script tests
         run: |
           for t in infra/node/tests/test-*.sh infra/tests/test-*.sh; do
