@@ -31,7 +31,8 @@ fi
 
 src="s3://${PRIMA_BACKUP_BUCKET}/${PRIMA_BACKUP_PREFIX}"
 if [[ -z "$key" ]]; then
-    key="$(aws s3 ls --region "$PRIMA_REGION" "${src}/pg/" | awk '{print $4}' | sort | tail -1)"
+    # `aws s3 ls` fails when there are no backups yet (no such prefix)
+    key="$({ aws s3 ls --region "$PRIMA_REGION" "${src}/pg/" || true; } | awk '{print $4}' | sort | tail -1)"
     if [[ -z "$key" ]]; then
         echo "[restore] no backups found under ${src}/pg/; starting empty"
         exit 0
