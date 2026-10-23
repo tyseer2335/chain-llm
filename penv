@@ -473,7 +473,7 @@ cmd_prompts() {
     [[ -n "${COUNT:-}" ]] && args+=(--count "$COUNT")
     [[ -n "${TASKS:-}" ]] && args+=(--tasks "$TASKS")
     tmp="$(mktemp -d)"
-    PYTHONPATH="$root/pipeline" python3 -m prima_pipeline prompts "$dataset" --out "$tmp" --version "$version" "${args[@]}"
+    PYTHONPATH="$root/pipeline" python3 -m prima_pipeline prompts "$dataset" --out "$tmp" --version "$version" ${args[@]+"${args[@]}"}  # macOS bash 3.2: empty array is "unbound"
     if [[ -n "${PENV_DRY_RUN:-}" ]]; then bucket="prima-dryrun-results"; else bucket="$(tf_output results_bucket | jq -r .)"; fi
     run aws s3 sync --region "$PRIMA_REGION" --only-show-errors "$tmp" "s3://$bucket/prompts/"
     rm -rf "$tmp"
