@@ -10,6 +10,9 @@
 # Optional env:
 #   PRIMA_THREADS   threads to use (default: CPUs this container may use, see below)
 #   PRIMA_PROMPT    prompt (rank 0 only)
+#   PRIMA_PROMPT_FILE  read the prompt from this file instead (rank 0 only; long prompts)
+#   PRIMA_TEMP      sampling temperature (rank 0 only; 0 = greedy, repeatable output)
+#   PRIMA_SEED      sampler seed (rank 0 only)
 #   PRIMA_N_PREDICT tokens to generate (rank 0 only, default 64)
 #   PRIMA_CTX       context size (rank 0 only, default 1024)
 #   PRIMA_LAYER_WINDOW  fixed layers per rank, e.g. 8,8,8 (rank 0 only; unset = Halda decides)
@@ -61,12 +64,22 @@ elif [[ "$PRIMA_RANK" == "0" ]]; then
     args+=(
         -c "${PRIMA_CTX:-1024}"
         -n "${PRIMA_N_PREDICT:-64}"
-        -p "${PRIMA_PROMPT:-What is edge AI?}"
     )
+    if [[ -n "${PRIMA_PROMPT_FILE:-}" ]]; then
+        args+=(-f "$PRIMA_PROMPT_FILE")
+    else
+        args+=(-p "${PRIMA_PROMPT:-What is edge AI?}")
+    fi
 fi
 if [[ "$PRIMA_RANK" == "0" ]]; then
     if [[ -n "${PRIMA_LAYER_WINDOW:-}" ]]; then
         args+=(--layer-window "$PRIMA_LAYER_WINDOW")
+    fi
+    if [[ -n "${PRIMA_TEMP:-}" ]]; then
+        args+=(--temp "$PRIMA_TEMP")
+    fi
+    if [[ -n "${PRIMA_SEED:-}" ]]; then
+        args+=(--seed "$PRIMA_SEED")
     fi
 fi
 

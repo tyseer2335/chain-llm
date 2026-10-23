@@ -16,6 +16,12 @@ variable "nodes" {
   }))
 }
 
+variable "profile" {
+  description = "Cluster profile name; ./penv passes the one it applies"
+  type        = string
+  default     = "custom"
+}
+
 variable "model" {
   description = "Model object key in the models bucket (from the profile)"
   type        = string

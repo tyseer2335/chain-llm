@@ -12,6 +12,8 @@
 #   PRIMA_RANK, PRIMA_WORLD, PRIMA_MASTER, PRIMA_NEXT   ring position
 #   PRIMA_MODEL_DIR     host directory with .gguf files (mounted read-only at /models)
 #   PRIMA_MODEL         model path inside the container, e.g. /models/x.gguf
+#   PRIMA_PROMPTS_DIR   host directory with prompt sets (default /var/lib/prima/prompts;
+#                       mounted read-only at /prompts when it exists)
 #   NODE_RAM            memory limit, e.g. 6g (unset = no limit)
 #   NODE_CPUS           CPU limit, e.g. 2 (unset = no limit)
 #   NODE_DISK_MBPS      disk read limit in MB/s on the device holding PRIMA_MODEL_DIR
@@ -50,6 +52,9 @@ args=(--name "$name")
 # shellcheck disable=SC2206  # DOCKER_NET_ARGS is a list of flags
 args+=(${DOCKER_NET_ARGS:---network host})
 args+=(-v "${PRIMA_MODEL_DIR}:/models:ro")
+# Prompt sets fetched by ./penv bench, readable as /prompts/<dataset>/<version>/<id>.txt
+prompts_dir="${PRIMA_PROMPTS_DIR:-/var/lib/prima/prompts}"
+[[ -d "$prompts_dir" ]] && args+=(-v "${prompts_dir}:/prompts:ro")
 
 [[ -n "${NODE_RAM:-}" ]]  && args+=(--memory "$NODE_RAM" --memory-swap "$NODE_RAM")
 [[ -n "${NODE_CPUS:-}" ]] && args+=(--cpus "$NODE_CPUS")
@@ -74,7 +79,7 @@ fi
 # Pass every PRIMA_* and NODE_NET_*/NODE_RING_CIDR variable through to the container
 while IFS='=' read -r key _; do
     case "$key" in
-        PRIMA_IMAGE|PRIMA_MODEL_DIR|PRIMA_NODE_ENV|PRIMA_CONTAINER_PREFIX) ;;
+        PRIMA_IMAGE|PRIMA_MODEL_DIR|PRIMA_PROMPTS_DIR|PRIMA_NODE_ENV|PRIMA_CONTAINER_PREFIX) ;;
         PRIMA_*|NODE_NET_*|NODE_RING_CIDR) args+=(-e "$key") ;;
     esac
 done < <(env)

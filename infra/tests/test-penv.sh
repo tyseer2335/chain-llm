@@ -102,6 +102,41 @@ out="$(penv run NAME=bob MODEL=qwen2.5-3b)"
 expect "run MODEL= accepts presets and checks the nodes have it" \
     "rank 0: .*\[ -f /var/lib/prima/models/qwen2.5-3b-instruct-q4_k_m.gguf \]" "$out"
 
+out="$(penv run NAME=bob PROMPT="hi there" TEMP=0)"
+expect "run records the run on rank 0 for the pipeline" "run-prompt.sh [0-9]{8}T[0-9]{6}Z PRIMA_TEMP=0 PRIMA_PROMPT=hi.+there" "$out"
+expect "run loads the result into the database" "/opt/prima/pipeline/run.sh" "$out"
+
+out="$(penv run NAME=bob PIPELINE=0)"
+if grep -q "pipeline/run.sh" <<<"$out"; then
+    echo "FAIL - run PIPELINE=0 still ran the pipeline"; fails=$((fails + 1))
+else
+    echo "ok   - run PIPELINE=0 skips the pipeline"
+fi
+
+out="$(penv bench NAME=bob REPEAT=2)"
+expect "bench copies the prompt set to rank 0" "s3://prima-dryrun-results/prompts/synthetic/v1/ /var/lib/prima/prompts/synthetic/v1/" "$out"
+expect "bench runs each prompt from its file at temperature 0" \
+    "run-prompt.sh [0-9TZ]+-synthetic-v1-128-r2 PRIMA_N_PREDICT=32 PRIMA_TEMP=0 PRIMA_CTX=288 +PRIMA_PROMPT_FILE=/prompts/synthetic/v1/synthetic-v1-128.txt PROMPT_ID=synthetic-v1-128" "$out"
+expect "bench loads the results into the database" "/opt/prima/pipeline/run.sh" "$out"
+
+out="$(penv bench NAME=bob PROMPT_SET='x;rm')"
+expect "bench rejects a malformed prompt set" "PROMPT_SET is <dataset>/<version>" "$out"
+
+out="$(penv prompts synthetic NAME=bob LENGTHS=128,512)"
+expect "prompts uploads the set to the results bucket" "aws s3 sync .* s3://prima-dryrun-results/prompts/" "$out"
+
+out="$(penv pipeline ENV=prod)"
+expect "pipeline runs on prod's node 0" "on i-dryrun0: /opt/prima/pipeline/run.sh" "$out"
+
+out="$(penv db "select count(*) from runs" ENV=prod)"
+expect "db runs the query on node 0" "on i-dryrun0: /opt/prima/pipeline/query.sh select.+count.+from.+runs" "$out"
+
+out="$(penv db NAME=bob)"
+expect "db without SQL shows the summary" "on i-dryrun0: /opt/prima/pipeline/query.sh$" "$out"
+
+out="$(penv up NAME=bob TAG=abc PROFILE=lowmem)"
+expect "up records the profile name with each run" "profile=lowmem" "$out"
+
 out="$(penv up NAME=bob TAG=abc SPOT=0)"
 expect "up SPOT=0 uses on-demand nodes" "spot=false" "$out"
 

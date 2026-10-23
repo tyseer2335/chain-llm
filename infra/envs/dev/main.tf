@@ -46,6 +46,7 @@ module "env" {
   env_name  = local.env_name
   region    = var.region
   nodes     = var.nodes
+  profile   = var.profile
   model     = var.model
   model_url = var.model_url
   image     = "${var.image_repo}:${var.image_tag}"

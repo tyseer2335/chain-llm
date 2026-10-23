@@ -77,6 +77,7 @@ infra/
   bootstrap/  modules/  envs/   # Terraform for AWS
   profiles/                     # cluster presets (e.g. hetero-4), each with a boot model
   models.sh                     # model presets used by ./penv local models and ./penv models
+pipeline/                       # data pipeline: run logs in S3 -> Postgres tables (see pipeline/README.md)
 docs/infra-plan.md              # full infrastructure plan
 docs/infra.md                   # infrastructure guide: setup, daily use, troubleshooting
 penv                            # one command for everything (./penv help)
@@ -365,7 +366,7 @@ branch ─► local check ─► your dev env ─► PR + CI ─► merge ─►
 
 - **Deploys are manual.** Prod is where our official experiments run, so nothing changes it mid-benchmark. Merging builds the new image, but prod only updates when a teammate runs the `deploy-prod` workflow (or `./penv prod-apply`).
 - **Every result records the code version.** Each benchmark row stores the git commit of the image that produced it, so we can always say which code made which numbers.
-- **Results flow into our data pipeline.** Raw logs go to an S3 bucket, and cleaned results go to Postgres, where the analysis reads them.
+- **Results flow into our data pipeline.** Raw logs go to an S3 bucket, and cleaned results go to Postgres, where the analysis reads them. The pipeline runs on node 0 after every `./penv run` / `./penv bench` and nightly; `./penv db` queries the result. Details: [pipeline/README.md](pipeline/README.md).
 - **Backups live outside prod.** Nightly database dumps and result copies go to a separate backup bucket that isn't part of prod's Terraform. If prod is deleted, the data survives.
 - **Prod can be rebuilt from scratch.** `./penv prod-destroy` followed by `./penv prod-apply` recreates the network, machines, permissions and database, and restores the data from the latest backup.
 - **No open SSH ports.** You reach machines with `./penv ssh <n>`, which goes through AWS Systems Manager. Nodes only accept ring traffic from each other.
@@ -388,7 +389,7 @@ branch ─► local check ─► your dev env ─► PR + CI ─► merge ─►
 | CI: image build + ring check, script and Terraform tests, prod deploy | ✅ Done (deploy waits for AWS) |
 | Terraform: bootstrap, network, nodes, data store, dev/prod | ✅ Written and tested offline; ⏳ not yet applied (AWS credits being set up) |
 | `./penv` command | ✅ Done (AWS commands untested until credits work) |
-| Benchmark suites | ⏳ Planned |
+| Benchmark runner (`./penv prompts`, `./penv bench`) and data pipeline (`pipeline/`, `./penv db`) | ✅ Built and tested offline; ⏳ first AWS run |
 | Pipelined prompt processing | ⏳ Not started |
 | Compressed activations | ⏳ Not started |
 

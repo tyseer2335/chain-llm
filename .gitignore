@@ -141,3 +141,5 @@ poetry.toml
 # fio
 fio_test*
 *.fio
+# Data pipeline test fixtures: real-format prima.cpp logs
+!pipeline/tests/fixtures/**/*.log
