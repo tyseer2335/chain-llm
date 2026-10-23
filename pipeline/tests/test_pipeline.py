@@ -176,5 +176,51 @@ class Prompts(unittest.TestCase):
             self.assertEqual(prompts.synthetic(a, "v1", [512]), prompts.synthetic(b, "v1", [512]))
 
 
+class RealPromptSets(unittest.TestCase):
+    """ShareGPT and LongBench builders on tiny local stand-ins for the downloads."""
+
+    def test_sharegpt_joins_turns_and_buckets(self):
+        convs = [
+            {"id": "a", "conversations": [{"from": "human", "value": "word " * 400}, {"from": "gpt", "value": "ok"},
+                                          {"from": "human", "value": "and again?"}, {"from": "gpt", "value": "sure"}]},
+            {"id": "b", "conversations": [{"from": "gpt", "value": "no user turn"}]},
+            {"id": "c", "conversations": [{"from": "human", "value": "\u4f60\u597d" * 200}]},
+            {"id": "d", "conversations": [{"from": "human", "value": "short question"}]},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "sharegpt.json"
+            src.write_text(json.dumps(convs, indent=1))
+            records, report = prompts.sharegpt(tmp, "t1", per_bucket=2, buckets=[128, 512], source=src)
+            by_id = {r["source_id"]: r for r in records}
+            self.assertEqual(sorted(by_id), ["a", "d"])
+            self.assertEqual((by_id["a"]["num_turns"], by_id["a"]["length_bucket"]), (3, 512))
+            self.assertEqual(by_id["d"]["length_bucket"], 128)
+            self.assertEqual((report["skipped_empty"], report["skipped_not_english"]), (1, 1))
+            text = (Path(tmp) / "sharegpt" / "t1" / f"{by_id['a']['prompt_id']}.txt").read_text()
+            self.assertTrue(text.startswith("User: word") and text.endswith("User: and again?\n\nAssistant:"))
+
+    def test_json_stream_reads_across_chunks(self):
+        import io
+        items = [{"n": i, "s": "\u00e9" * i} for i in range(50)]
+        stream = io.BytesIO(json.dumps(items).encode())
+        self.assertEqual(list(prompts.iter_json_array(stream, chunk=7)), items)
+
+    def test_longbench_spreads_lengths_and_caps(self):
+        import zipfile
+        rows = [{"_id": str(n), "context": "x" * (n * 4), "input": "Q?", "length": n} for n in (500, 2000, 90000)]
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "data.zip"
+            with zipfile.ZipFile(src, "w") as z:
+                z.writestr("data/qasper.jsonl", "\n".join(json.dumps(r) for r in rows))
+            records, report = prompts.longbench(tmp, "t1", ["qasper"], per_task=3, source=src)
+            self.assertEqual([r["source_id"] for r in records], ["qasper/500", "qasper/2000", "qasper/90000"])
+            self.assertEqual([r["truncated"] for r in records], [False, False, True])
+            self.assertLessEqual(records[-1]["token_length"], prompts.CAP_TOKENS + 10)
+            self.assertEqual(records[0]["task_type"], "qa")
+            self.assertEqual(report["truncated"], 1)
+            with self.assertRaises(ValueError):
+                prompts.longbench(tmp, "t2", ["nope"], source=src)
+
+
 if __name__ == "__main__":
     unittest.main()

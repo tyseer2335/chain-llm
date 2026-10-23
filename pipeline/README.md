@@ -49,6 +49,8 @@ flowchart LR
 | Simulated Wi-Fi | Each node's link delay and bandwidth from the profile | same | `run_devices` |
 | Hugging Face GGUF models | The model's metadata in the same log | same | `models` |
 | Synthetic fixed-length prompts | `./penv prompts synthetic` | `prompts/synthetic/<version>/` | `prompts` |
+| ShareGPT (real chats) | `./penv prompts sharegpt`: streams the Hugging Face file, joins each chat's turns up to the last user turn, keeps English, 3 per length bucket (128 to 4K) | `prompts/sharegpt/<version>/` | `prompts` |
+| LongBench (long context) | `./penv prompts longbench`: 7 English tasks (QA, multi-doc QA, summarization, code), 3 per task spread from ~1K to 16K tokens, middle of the context cut to fit 16K | `prompts/longbench/<version>/` | `prompts` |
 | Published results | `reference/published_results.csv` in this repo | (the repo) | `reference_results` |
 
 One log covers four tables because llama-cli prints the model's metadata, Halda prints a
@@ -111,7 +113,10 @@ Full definitions with comments: [sql/schema.sql](sql/schema.sql) (clean) and
 
 ```bash
 ./penv prompts synthetic                    # once per env: 128 ... 16384-token prompts
+./penv prompts sharegpt                     # 15 real chats, 128 to 4K tokens
+./penv prompts longbench                    # 21 long-context prompts, ~1K to 16K tokens
 ./penv bench LENGTHS=128,512,1024 REPEAT=3  # runs them at TEMP=0, then loads the database
+./penv bench PROMPT_SET=longbench/v1 LENGTHS=2048,4096
 ./penv pipeline                             # load again by hand (normally automatic)
 ./penv db                                   # row counts and TTFT by prompt length
 ./penv db "select * from rejected_runs"     # any SQL (add ENV=prod for prod)
@@ -132,8 +137,9 @@ image, like the node scripts, so it always matches the image that produced the r
 
 ## Next steps (not built yet)
 
-- **More prompt sets**: ShareGPT (joined turns) and LongBench, length-bucketed and capped
-  at 16K tokens, with token counts from the model's tokenizer instead of an estimate.
+- **Exact token counts for prompt sets**: ShareGPT and LongBench lengths are estimated
+  (4 characters per token) because the nodes have no tokenizer; runs record the exact
+  count. Counting with the model's tokenizer would make the buckets exact.
 - **Per-device timing**: compute, network and disk time per device per run need timers in
   prima.cpp. Today only rank 0's totals and Halda's measurements are recorded; every rank
   saving its log would add peak memory per device.

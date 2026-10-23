@@ -116,7 +116,7 @@ fi
 out="$(penv bench NAME=bob REPEAT=2)"
 expect "bench copies the prompt set to rank 0" "s3://prima-dryrun-results/prompts/synthetic/v1/ /var/lib/prima/prompts/synthetic/v1/" "$out"
 expect "bench runs each prompt from its file at temperature 0" \
-    "run-prompt.sh [0-9TZ]+-synthetic-v1-128-r2 PRIMA_N_PREDICT=32 PRIMA_TEMP=0 PRIMA_CTX=288 +PRIMA_PROMPT_FILE=/prompts/synthetic/v1/synthetic-v1-128.txt PROMPT_ID=synthetic-v1-128" "$out"
+    "run-prompt.sh [0-9TZ]+-synthetic-v1-128-r2 PRIMA_N_PREDICT=32 PRIMA_TEMP=0 PRIMA_CTX=320 +PRIMA_PROMPT_FILE=/prompts/synthetic/v1/synthetic-v1-128.txt PROMPT_ID=synthetic-v1-128" "$out"
 expect "bench loads the results into the database" "/opt/prima/pipeline/run.sh" "$out"
 
 out="$(penv bench NAME=bob PROMPT_SET='x;rm')"
@@ -124,6 +124,9 @@ expect "bench rejects a malformed prompt set" "PROMPT_SET is <dataset>/<version>
 
 out="$(penv prompts synthetic NAME=bob LENGTHS=128,512)"
 expect "prompts uploads the set to the results bucket" "aws s3 sync .* s3://prima-dryrun-results/prompts/" "$out"
+
+out="$(penv prompts wikipedia NAME=bob)"
+expect "prompts rejects unknown datasets" "usage: ./penv prompts synthetic\|sharegpt\|longbench" "$out"
 
 out="$(penv pipeline ENV=prod)"
 expect "pipeline runs on prod's node 0" "on i-dryrun0: /opt/prima/pipeline/run.sh" "$out"
