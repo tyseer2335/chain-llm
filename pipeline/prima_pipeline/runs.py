@@ -102,7 +102,8 @@ def build(folder, env_default, known_prompts):
     cluster_nodes = meta.get("cluster") or []
     halda = log["halda"]
     world = max(len(cluster_nodes), len(log["devices"]), len(halda), log["world"] or 1)
-    layer_window = [halda[r][0] for r in sorted(halda)] if halda else parse_window(meta.get("layer_window"))
+    layer_window = [halda.get(r, (0, 0))[0] for r in range(world)] if halda else parse_window(meta.get("layer_window"))
+    active = sum(1 for w in layer_window if w > 0) if layer_window else world
     scheduler = "halda" if halda else "fixed"
 
     flags = []
@@ -127,6 +128,7 @@ def build(folder, env_default, known_prompts):
         "env": meta.get("env") or env_default,
         "cluster": meta.get("profile") or cluster_label(cluster_nodes, world),
         "world": world,
+        "active_devices": active,
         "system": meta.get("system") or "prima.cpp",
         "image": meta.get("image"),
         "model_id": model_id,

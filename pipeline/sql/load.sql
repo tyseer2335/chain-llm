@@ -18,7 +18,7 @@ CREATE TEMP TABLE stage_references (LIKE reference_results INCLUDING DEFAULTS) O
 -- HEADER MATCH: fail if a CSV's columns drift from this list
 \copy stage_models (model_id, name, arch, size_class, quantization, param_count, num_layers, hidden_dim, size_gib) FROM 'models.csv' WITH (FORMAT csv, HEADER MATCH)
 \copy stage_prompts (prompt_id, dataset, dataset_version, task_type, num_turns, token_length, length_bucket, truncated, s3_key, text_sha256) FROM 'prompts.csv' WITH (FORMAT csv, HEADER MATCH)
-\copy stage_runs (run_id, started_at, env, cluster, world, system, image, model_id, prompt_id, prompt_tokens, decode_steps, ctx, n_batch, n_predict, temperature, seed, chunk_size, scheduler, rounds, layer_window, load_ms, ttft_ms, prefill_tok_per_s, tpot_ms, decode_tok_per_s, total_ms, output_sha256, flags, raw_key) FROM 'runs.csv' WITH (FORMAT csv, HEADER MATCH)
+\copy stage_runs (run_id, started_at, env, cluster, world, active_devices, system, image, model_id, prompt_id, prompt_tokens, decode_steps, ctx, n_batch, n_predict, temperature, seed, chunk_size, scheduler, rounds, layer_window, load_ms, ttft_ms, prefill_tok_per_s, tpot_ms, decode_tok_per_s, total_ms, output_sha256, flags, raw_key) FROM 'runs.csv' WITH (FORMAT csv, HEADER MATCH)
 \copy stage_run_devices (run_id, rank, node_name, instance_type, ram_limit_gb, cpu_limit, disk_limit_mbps, net_delay_ms, net_limit_mbit, device_name, cpu_cores, cpu_gflops_f32, cpu_gflops_q4k, mem_total_gib, mem_avail_gib, ram_read_gbps, disk_read_seq_gbps, disk_read_rnd_gbps, layer_window, gpu_layers, profile) FROM 'run_devices.csv' WITH (FORMAT csv, HEADER MATCH)
 \copy stage_rejected (run_id, raw_key, reasons) FROM 'rejected_runs.csv' WITH (FORMAT csv, HEADER MATCH)
 \copy stage_references (source, system, model, hardware, prompt_tokens, ttft_ms, tpot_ms, note) FROM 'reference_results.csv' WITH (FORMAT csv, HEADER MATCH)
@@ -54,7 +54,7 @@ INSERT INTO runs AS r
 SELECT * FROM stage_runs
 ON CONFLICT (run_id) DO UPDATE SET
     started_at = EXCLUDED.started_at, env = EXCLUDED.env, cluster = EXCLUDED.cluster,
-    world = EXCLUDED.world, system = EXCLUDED.system, image = EXCLUDED.image,
+    world = EXCLUDED.world, active_devices = EXCLUDED.active_devices, system = EXCLUDED.system, image = EXCLUDED.image,
     model_id = EXCLUDED.model_id, prompt_id = EXCLUDED.prompt_id,
     prompt_tokens = EXCLUDED.prompt_tokens, decode_steps = EXCLUDED.decode_steps,
     ctx = EXCLUDED.ctx, n_batch = EXCLUDED.n_batch, n_predict = EXCLUDED.n_predict,

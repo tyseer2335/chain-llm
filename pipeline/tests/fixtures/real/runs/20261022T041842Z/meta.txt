@@ -1,0 +1,2 @@
+image=ghcr.io/uoft-csc490-f2026/prima-node:inputs-f4b9f5abbbc3586a
+model=/models/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf
