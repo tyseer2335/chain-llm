@@ -1,0 +1,55 @@
+# Checks for the data pipeline (pipeline/), offline:
+#   - shellcheck for the node-side runner
+#   - unit tests: log parsing, cleaning, prompt sets (Python 3.12 standard library, as on the nodes)
+#   - load test: the fixture bucket into a real Postgres 16 (the RDS version), twice
+#   - run.sh end to end with a fake S3 (the fixture bucket) and the same database
+name: pipeline
+
+on:
+  push:
+    paths:
+      - "pipeline/**"
+      - ".github/workflows/pipeline.yml"
+  pull_request:
+    paths:
+      - "pipeline/**"
+      - ".github/workflows/pipeline.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: prima
+          POSTGRES_PASSWORD: prima
+          POSTGRES_DB: prima
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U prima" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
+      PGUSER: prima
+      PGPASSWORD: prima
+      PGDATABASE: prima
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: shellcheck
+        run: shellcheck -x pipeline/*.sh pipeline/tests/*.sh
+      - name: Unit tests
+        working-directory: pipeline
+        run: python3 -m unittest discover -s tests -v
+      - name: Load into Postgres
+        run: pipeline/tests/test-load.sh
+      - name: Node runner, end to end (fake S3, real Postgres)
+        run: pipeline/tests/test-run.sh

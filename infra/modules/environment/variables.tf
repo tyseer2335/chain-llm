@@ -33,6 +33,12 @@ variable "nodes" {
   }))
 }
 
+variable "profile" {
+  description = "Name of the cluster profile, recorded with each run"
+  type        = string
+  default     = "custom"
+}
+
 variable "model" {
   description = "Object key of the .gguf model in the models bucket"
   type        = string

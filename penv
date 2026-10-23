@@ -65,6 +65,7 @@ parse_kv() {
         [[ "$kv" == *=* ]] || die "expected KEY=VALUE, got '$kv'"
         case "${kv%%=*}" in
             PROFILE|TAG|ENV|MODEL|PROMPT|N_PREDICT|CTX|LAYER_WINDOW|NAME) ;;
+            TEMP|SEED|PIPELINE|PROMPT_SET|REPEAT|LENGTHS|VERSION) ;;  # run, bench, prompts
             NODES|PORT|SPLIT|BUILD|SYSTEM) ;;  # ./penv local
             SPOT) ;;                           # ./penv up
             *) die "unknown setting '${kv%%=*}'" ;;
@@ -142,7 +143,7 @@ default_image_tag() { "$infra/image-tag.sh" HEAD; }
 check_pushed() {
     local sha="$1"
     [[ -n "${PENV_DRY_RUN:-}" ]] && return
-    if [[ -n "$(git -C "$root" status --porcelain -- src common ggml include examples tools Makefile .devops infra/node)" ]]; then
+    if [[ -n "$(git -C "$root" status --porcelain -- src common ggml include examples tools Makefile .devops infra/node pipeline)" ]]; then
         info "warning: uncommitted code changes are NOT in the image (it's built by CI from pushed commits)"
     fi
     if ! git -C "$root" branch -r --contains "$sha" 2>/dev/null | grep -q .; then
@@ -169,7 +170,7 @@ tf_vars() {
         || die "set PRIMA_GHCR_USER=<your GitHub username> in infra/penv.local.conf (./penv doctor)"
     printf '%s\n' -var-file="$(profile_file)" -var="image_tag=$tag" \
         -var="ghcr_user=$PRIMA_GHCR_USER" -var="region=$PRIMA_REGION" \
-        -var="image_repo=$PRIMA_IMAGE_REPO"
+        -var="image_repo=$PRIMA_IMAGE_REPO" -var="profile=${PROFILE:-$PRIMA_DEFAULT_PROFILE}"
 }
 
 # -auto-approve under PENV_YES=1 (scripts/CI); otherwise Terraform asks for "yes"
@@ -254,8 +255,19 @@ Your dev environment (dev-<you>):
   ./penv up [PROFILE=hetero-4]       create/update it with the image for your current commit
   ./penv status                      nodes, ring, uptime and rough cost
   ./penv ssh <rank>                  shell on a node (AWS Session Manager; no SSH keys)
-  ./penv run [PROMPT=...] [MODEL=...] run one prompt across the ring; output saved to S3
+  ./penv run [PROMPT=...] [MODEL=...] run one prompt across the ring; log saved to S3 and
+                                     loaded into the env's database
   ./penv down                        destroy it
+
+Benchmarks and the data pipeline (any env; add ENV=prod for prod):
+  ./penv prompts synthetic [VERSION=v1] [LENGTHS=128,512]
+                                     build a prompt set and upload it to the results bucket
+  ./penv bench [PROMPT_SET=synthetic/v1] [REPEAT=3] [LENGTHS=...] [MODEL=...]
+                                     run every prompt of a set at TEMP=0; results go to the
+                                     database (tables runs, run_devices; view ttft_by_prompt_length)
+  ./penv pipeline                    load new runs from S3 into the database now (also runs
+                                     after every run/bench, and nightly at 06:30 UTC)
+  ./penv db ["select ..."]           query the database (default: row counts, TTFT table)
 
 Models on AWS (any env; add ENV=prod for prod):
   ./penv models                      your library, presets, and what's on the nodes
@@ -267,7 +279,7 @@ Models on AWS (any env; add ENV=prod for prod):
     <model>: a preset (qwen2.5-0.5b/1.5b/3b, llama3.2-1b/3b, llama3.1-8b),
              a Hugging Face URL, or owner/repo:file.gguf
 
-  Add ENV=prod to status / ssh / run / models to target prod.
+  Add ENV=prod to status / ssh / run / bench / pipeline / db / models to target prod.
 
 Prod (shared; asks for confirmation):
   ./penv prod-plan [TAG=<sha>]       show what would change
@@ -283,6 +295,7 @@ Setup:
   ./penv bootstrap                   one-time setup of your AWS account (once per account)
 
 Options: PROFILE=  TAG=  NAME=<dev name>  SPOT=0  MODEL=  PROMPT=  N_PREDICT=  LAYER_WINDOW=
+         TEMP=  SEED=  PIPELINE=0 (run/bench without loading the database)
          PENV_DRY_RUN=1 prints commands instead of running them; PENV_YES=1 skips prompts
 EOF
 }
@@ -343,14 +356,10 @@ cmd_ssh() {
     run aws ssm start-session --region "$PRIMA_REGION" --target "$id"
 }
 
-cmd_run() {
-    need terraform aws jq
-    parse_kv "$@"
-    select_env
-    local ids=() id overrides="" stamp key out
-    while IFS= read -r id; do ids+=("$id"); done < <(instance_ids)
-    (( ${#ids[@]} >= 2 )) || die "$env_label has no running cluster (./penv up)"
-
+# ring_overrides: the per-run settings (MODEL= N_PREDICT= CTX= LAYER_WINDOW= TEMP= SEED=)
+# as " KEY=VALUE" launch.sh arguments in $overrides; checks every node has MODEL
+ring_overrides() {
+    overrides=""
     if [[ -n "${MODEL:-}" ]]; then
         local file q_file
         file="$(model_file "$MODEL")"; q_file="$(printf '%q' "$file")"
@@ -361,27 +370,135 @@ cmd_run() {
     [[ -n "${N_PREDICT:-}" ]]    && overrides+=" PRIMA_N_PREDICT=$N_PREDICT"
     [[ -n "${CTX:-}" ]]          && overrides+=" PRIMA_CTX=$CTX"
     [[ -n "${LAYER_WINDOW:-}" ]] && overrides+=" PRIMA_LAYER_WINDOW=$LAYER_WINDOW"
-    local run_model=""  # recorded in the run's meta.txt; empty means the boot model
-    [[ -n "${MODEL:-}" ]] && run_model="/models/$(model_file "$MODEL")"
+    [[ -n "${TEMP:-}" ]]         && overrides+=" PRIMA_TEMP=$TEMP"
+    [[ -n "${SEED:-}" ]]         && overrides+=" PRIMA_SEED=$SEED"
+    true
+}
+
+# start_workers <launch.sh args>: (re)start ranks 1..n; uses $ids from the caller
+start_workers() {
+    local r
+    for (( r = ${#ids[@]} - 1; r >= 1; r-- )); do
+        ssm_run "${ids[$r]}" "/opt/prima/node/launch.sh --detach$1" >/dev/null
+    done
+}
+
+# run_pipeline <node0-id>: load new runs into the database (skipped with PIPELINE=0)
+run_pipeline() {
+    [[ "${PIPELINE:-1}" == "0" ]] && return
+    info "loading results into $env_label's database (./penv pipeline)"
+    ( ssm_run "$1" "/opt/prima/pipeline/run.sh" | grep -E '^\[(pipeline\]   |dry-run\])' ) \
+        || info "pipeline failed; the raw run is saved, retry with ./penv pipeline${ENV:+ ENV=$ENV}"
+}
+
+cmd_run() {
+    need terraform aws jq
+    parse_kv "$@"
+    select_env
+    local ids=() id overrides run_id
+    while IFS= read -r id; do ids+=("$id"); done < <(instance_ids)
+    (( ${#ids[@]} >= 2 )) || die "$env_label has no running cluster (./penv up)"
+    ring_overrides
 
     info "starting workers"
-    for (( r = ${#ids[@]} - 1; r >= 1; r-- )); do
-        ssm_run "${ids[$r]}" "/opt/prima/node/launch.sh --detach$overrides" >/dev/null
-    done
-
+    start_workers "$overrides"
     info "running prompt on rank 0"
-    stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-    key="runs/${stamp}"
-    # shellcheck disable=SC2016  # expanded on the node, not here
-    out="$(ssm_run "${ids[0]}" "set -a; . /etc/prima/node.env; set +a; run_model=$(printf '%q' "$run_model")
-        /opt/prima/node/launch.sh --detach$overrides $(printf '%q' "PRIMA_PROMPT=${PROMPT:-What is edge AI?}")
-        docker wait prima-0 >/dev/null
-        docker logs prima-0 > /tmp/rank0.log 2>&1
-        aws s3 cp --region \$PRIMA_REGION /tmp/rank0.log s3://\$PRIMA_RESULTS_BUCKET/$key/rank0.log >/dev/null
-        printf 'image=%s\nmodel=%s\n' \"\$PRIMA_IMAGE\" \"\${run_model:-\$PRIMA_MODEL}\" | aws s3 cp --region \$PRIMA_REGION - s3://\$PRIMA_RESULTS_BUCKET/$key/meta.txt >/dev/null
-        grep -E 'Using window size|eval time' /tmp/rank0.log; echo ---; tail -c 2000 /tmp/rank0.log | grep -v llama_perf || true")"
-    printf '%s\n' "$out"
-    info "full log: s3://$(tf_output results_bucket | jq -r .)/$key/rank0.log"
+    run_id="$(date -u +%Y%m%dT%H%M%SZ)"
+    ssm_run "${ids[0]}" "/opt/prima/node/run-prompt.sh $run_id$overrides $(printf '%q' "PRIMA_PROMPT=${PROMPT:-What is edge AI?}")"
+    run_pipeline "${ids[0]}"
+}
+
+# ./penv bench: every prompt of a prompt set (see ./penv prompts), REPEAT times each,
+# at temperature 0 so outputs can be compared across runs and systems
+cmd_bench() {
+    need terraform aws jq
+    parse_kv "$@"
+    select_env
+    local set="${PROMPT_SET:-synthetic/v1}" repeat="${REPEAT:-3}" n_predict="${N_PREDICT:-32}"
+    local ids=() id overrides bucket manifest prompts line prompt_id length ctx rep run_id
+    [[ "$set" =~ ^[a-z0-9_-]+/[a-z0-9_.-]+$ ]] || die "PROMPT_SET is <dataset>/<version>, e.g. synthetic/v1"
+    [[ "$repeat" =~ ^[1-9][0-9]*$ ]] || die "REPEAT must be a positive whole number"
+    while IFS= read -r id; do ids+=("$id"); done < <(instance_ids)
+    (( ${#ids[@]} >= 2 )) || die "$env_label has no running cluster (./penv up)"
+
+    if [[ -n "${PENV_DRY_RUN:-}" ]]; then
+        bucket="prima-dryrun-results"
+        manifest='{"prompt_id":"synthetic-v1-128","token_length":128}'
+    else
+        bucket="$(tf_output results_bucket | jq -r .)"
+        manifest="$(aws s3 cp --region "$PRIMA_REGION" "s3://$bucket/prompts/$set/manifest.jsonl" -)" \
+            || die "no prompt set $set in s3://$bucket/prompts/ (create it: ./penv prompts synthetic${ENV:+ ENV=$ENV})"
+    fi
+    # LENGTHS=128,512 keeps only those token lengths
+    prompts="$(jq -c --arg l "${LENGTHS:-}" \
+        'select($l == "" or (.token_length | tostring | IN($l | split(",")[])))' <<<"$manifest")"
+    [[ -n "$prompts" ]] || die "no prompts in $set match LENGTHS=${LENGTHS:-}"
+
+    TEMP="${TEMP:-0}" N_PREDICT="$n_predict" ring_overrides
+    info "copying prompt set $set to rank 0"
+    ssm_run "${ids[0]}" "aws s3 sync --region $PRIMA_REGION --only-show-errors s3://$bucket/prompts/$set/ /var/lib/prima/prompts/$set/"
+
+    bold "$env_label: $(wc -l <<<"$prompts" | tr -d ' ') prompts × $repeat from $set"
+    while IFS= read -r line; do
+        prompt_id="$(jq -r .prompt_id <<<"$line")"
+        length="$(jq -r .token_length <<<"$line")"
+        [[ "$prompt_id" =~ ^[A-Za-z0-9_.-]+$ ]] || die "bad prompt_id in manifest: $prompt_id"
+        ctx="${CTX:-$(( length + n_predict + 128 ))}"
+        for (( rep = 1; rep <= repeat; rep++ )); do
+            info "$prompt_id ($length tokens), run $rep/$repeat"
+            start_workers "$overrides PRIMA_CTX=$ctx"
+            run_id="$(date -u +%Y%m%dT%H%M%SZ)-$prompt_id-r$rep"
+            ssm_run "${ids[0]}" "/opt/prima/node/run-prompt.sh $run_id$overrides PRIMA_CTX=$ctx \
+                PRIMA_PROMPT_FILE=/prompts/$set/$prompt_id.txt PROMPT_ID=$prompt_id" \
+              | grep -E 'prompt eval time|^\[(run|dry-run)\]' || true
+        done
+    done <<<"$prompts"
+    run_pipeline "${ids[0]}"
+}
+
+# ./penv prompts synthetic: build a prompt set and upload it to the env's results bucket
+cmd_prompts() {
+    local dataset="${1:-}"
+    [[ $# -gt 0 ]] && shift
+    [[ "$dataset" == "synthetic" ]] || die "usage: ./penv prompts synthetic [VERSION=v1] [LENGTHS=128,512,...] [ENV=prod]"
+    need terraform aws python3
+    parse_kv "$@"
+    select_env
+    local version="${VERSION:-v1}" tmp bucket args=()
+    [[ "$version" =~ ^[a-z0-9_.-]+$ ]] || die "VERSION may only have lowercase letters, digits, . _ -"
+    [[ -n "${LENGTHS:-}" ]] && args+=(--lengths "$LENGTHS")
+    tmp="$(mktemp -d)"
+    PYTHONPATH="$root/pipeline" python3 -m prima_pipeline prompts "$dataset" --out "$tmp" --version "$version" "${args[@]}"
+    if [[ -n "${PENV_DRY_RUN:-}" ]]; then bucket="prima-dryrun-results"; else bucket="$(tf_output results_bucket | jq -r .)"; fi
+    run aws s3 sync --region "$PRIMA_REGION" --only-show-errors "$tmp" "s3://$bucket/prompts/"
+    rm -rf "$tmp"
+    info "uploaded prompts/$dataset/$version; run it with ./penv bench PROMPT_SET=$dataset/$version${ENV:+ ENV=$ENV}"
+}
+
+# ./penv db ["<sql>"]: query the env's database from node 0 (the only place that can
+# reach it); no SQL = row counts and TTFT by prompt length
+cmd_db() {
+    local sql=""
+    if [[ $# -gt 0 && ! "$1" =~ ^[A-Z_]+= ]]; then sql="$1"; shift; fi
+    need terraform aws jq
+    parse_kv "$@"
+    select_env
+    local node0
+    node0="$(instance_ids | head -1)"
+    [[ -n "$node0" ]] || die "$env_label has no nodes (./penv up)"
+    ssm_run "$node0" "/opt/prima/pipeline/query.sh${sql:+ $(printf '%q' "$sql")}"
+}
+
+# ./penv pipeline: run the data pipeline on node 0 now (it also runs after every run
+# and bench, and nightly)
+cmd_pipeline() {
+    need terraform aws jq
+    parse_kv "$@"
+    select_env
+    local node0
+    node0="$(instance_ids | head -1)"
+    [[ -n "$node0" ]] || die "$env_label has no nodes (./penv up)"
+    ssm_run "$node0" "/opt/prima/pipeline/run.sh"
 }
 
 cmd_prod() {
@@ -794,6 +911,10 @@ main() {
         status)         cmd_status "$@" ;;
         ssh)            cmd_ssh "$@" ;;
         run)            cmd_run "$@" ;;
+        bench)          cmd_bench "$@" ;;
+        prompts)        cmd_prompts "$@" ;;
+        pipeline)       cmd_pipeline "$@" ;;
+        db)             cmd_db "$@" ;;
         prod-plan)      cmd_prod plan "$@" ;;
         prod-apply)     cmd_prod apply "$@" ;;
         prod-destroy)   cmd_prod destroy "$@" ;;

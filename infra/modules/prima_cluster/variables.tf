@@ -20,6 +20,12 @@ variable "nodes" {
   }))
 }
 
+variable "profile" {
+  description = "Name of the cluster profile (infra/profiles/<name>.tfvars), recorded with each run"
+  type        = string
+  default     = "custom"
+}
+
 variable "max_nodes" {
   description = "Must match the network module's port range"
   type        = number

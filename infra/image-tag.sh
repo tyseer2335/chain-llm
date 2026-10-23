@@ -15,7 +15,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 # Keep in sync with the `paths:` lists in .github/workflows/image.yml
 inputs=(
     src common ggml include examples/main tools Makefile
-    .devops/prima-node.Dockerfile .dockerignore infra/node infra/local/ring-check.sh
+    .devops/prima-node.Dockerfile .dockerignore infra/node infra/local/ring-check.sh pipeline
 )
 
 hash="$(git -C "$root" ls-tree -r "$commit" -- "${inputs[@]}" | git -C "$root" hash-object --stdin)"

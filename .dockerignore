@@ -25,3 +25,4 @@ download/
 docs/
 infra/*
 !infra/node/
+pipeline/tests/

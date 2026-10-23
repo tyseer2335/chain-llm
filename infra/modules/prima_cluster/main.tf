@@ -71,10 +71,13 @@ resource "aws_instance" "node" {
     idle_shutdown  = var.idle_shutdown
     local_db       = var.local_db && count.index == 0
     backups        = var.backups && count.index == 0
+    pipeline       = count.index == 0
+    cluster_json   = jsonencode({ profile = var.profile, nodes = var.nodes })
     node_env = {
       PRIMA_REGION         = var.region
       PRIMA_POSTGRES_IMAGE = local.postgres_image
       PRIMA_ENV            = var.name
+      PRIMA_PROFILE        = var.profile
       PRIMA_IMAGE          = var.image
       PRIMA_RANK           = count.index
       PRIMA_WORLD          = local.world

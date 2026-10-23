@@ -58,6 +58,7 @@ module "cluster" {
   name                      = local.name
   region                    = var.region
   nodes                     = var.nodes
+  profile                   = var.profile
   image                     = var.image
   ghcr_user                 = var.ghcr_user
   ghcr_token_parameter_name = var.ghcr_token_parameter_name

@@ -1,0 +1,9 @@
+[Unit]
+Description=Nightly prima data pipeline (before the 07:00 UTC backup)
+
+[Timer]
+OnCalendar=*-*-* 06:30:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

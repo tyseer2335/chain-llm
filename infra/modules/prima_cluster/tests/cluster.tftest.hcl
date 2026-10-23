@@ -96,6 +96,21 @@ run "prod_cluster" {
     condition     = alltrue([for n in aws_instance.node : n.instance_initiated_shutdown_behavior == "stop"])
     error_message = "prod nodes stop (keep their disk) on shutdown"
   }
+
+  assert {
+    condition     = [for n in aws_instance.node : strcontains(n.user_data, "prima-pipeline.timer")] == [true, false, false]
+    error_message = "only node 0 (next to the database) runs the data pipeline"
+  }
+
+  assert {
+    condition     = strcontains(aws_instance.node[0].user_data, "restore.sh\n") && strcontains(aws_instance.node[0].user_data, "/opt/prima/pipeline/run.sh ||")
+    error_message = "node 0 restores the database before the pipeline first runs"
+  }
+
+  assert {
+    condition     = alltrue([for n in aws_instance.node : strcontains(n.user_data, "\"profile\":\"custom\"") && strcontains(n.user_data, "\"name\":\"phone\"")])
+    error_message = "every node records the cluster profile (/etc/prima/cluster.json) for run metadata"
+  }
 }
 
 run "backups_need_a_database" {

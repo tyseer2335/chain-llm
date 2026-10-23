@@ -1,0 +1,8 @@
+[Unit]
+Description=Load new benchmark runs from the results bucket into Postgres
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/prima/pipeline/run.sh

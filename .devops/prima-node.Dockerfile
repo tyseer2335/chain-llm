@@ -57,6 +57,8 @@ RUN ldconfig
 WORKDIR /opt/prima
 COPY --from=build /src/llama-cli /src/llama-server /src/profile-tool ./
 COPY infra/node/ ./node/
+# The data pipeline runs on node 0 with the host's python3 (see pipeline/run.sh)
+COPY pipeline/ ./pipeline/
 
 ENV PATH="/opt/prima:${PATH}" \
     LC_ALL=C.utf8

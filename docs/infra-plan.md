@@ -184,7 +184,7 @@ Guardrails: idle shutdown in dev, budget alerts, `./penv status` cost line, and 
 1. AWS account type: **regular account with credits** vs **AWS Academy Learner Lab**? A Learner Lab blocks custom IAM roles, OIDC and budgets, and its sessions expire after ~4h. If so, the IAM/CI parts must be redesigned.
 2. Does the A2 code need to live in the course repo's `a2/` folder, or can it link here?
 3. Teammate usernames for `dev-<name>` workspaces.
-4. Part 3: results folder layout and database name.
+4. ~~Part 3: results folder layout and database name.~~ Settled: database `prima`, tables in `public`; raw zone `runs/<run_id>/{rank0.log,meta.json}`, `prompts/<dataset>/<version>/`, `pipeline/<stamp>.json`. See [pipeline/README.md](../pipeline/README.md).
 
 ## 10. Changes made during implementation
 
