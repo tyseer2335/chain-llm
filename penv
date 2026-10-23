@@ -65,7 +65,7 @@ parse_kv() {
         [[ "$kv" == *=* ]] || die "expected KEY=VALUE, got '$kv'"
         case "${kv%%=*}" in
             PROFILE|TAG|ENV|MODEL|PROMPT|N_PREDICT|CTX|LAYER_WINDOW|NAME) ;;
-            TEMP|SEED|PIPELINE|PROMPT_SET|REPEAT|LENGTHS|VERSION) ;;  # run, bench, prompts
+            TEMP|SEED|PIPELINE|PROMPT_SET|REPEAT|LENGTHS|VERSION|COUNT|TASKS) ;;  # run, bench, prompts
             NODES|PORT|SPLIT|BUILD|SYSTEM) ;;  # ./penv local
             SPOT) ;;                           # ./penv up
             *) die "unknown setting '${kv%%=*}'" ;;
@@ -260,8 +260,9 @@ Your dev environment (dev-<you>):
   ./penv down                        destroy it
 
 Benchmarks and the data pipeline (any env; add ENV=prod for prod):
-  ./penv prompts synthetic [VERSION=v1] [LENGTHS=128,512]
+  ./penv prompts synthetic|sharegpt|longbench [VERSION=v1] [LENGTHS=...] [COUNT=n] [TASKS=a,b]
                                      build a prompt set and upload it to the results bucket
+                                     (sharegpt, longbench: downloaded from Hugging Face)
   ./penv bench [PROMPT_SET=synthetic/v1] [REPEAT=3] [LENGTHS=...] [MODEL=...]
                                      run every prompt of a set at TEMP=0; results go to the
                                      database (tables runs, run_devices; view ttft_by_prompt_length)
@@ -429,9 +430,9 @@ cmd_bench() {
         manifest="$(aws s3 cp --region "$PRIMA_REGION" "s3://$bucket/prompts/$set/manifest.jsonl" -)" \
             || die "no prompt set $set in s3://$bucket/prompts/ (create it: ./penv prompts synthetic${ENV:+ ENV=$ENV})"
     fi
-    # LENGTHS=128,512 keeps only those token lengths
+    # LENGTHS=128,512 keeps only those length buckets
     prompts="$(jq -c --arg l "${LENGTHS:-}" \
-        'select($l == "" or (.token_length | tostring | IN($l | split(",")[])))' <<<"$manifest")"
+        'select($l == "" or ((.length_bucket // .token_length) | tostring | IN($l | split(",")[])))' <<<"$manifest")"
     [[ -n "$prompts" ]] || die "no prompts in $set match LENGTHS=${LENGTHS:-}"
 
     TEMP="${TEMP:-0}" N_PREDICT="$n_predict" ring_overrides
@@ -443,7 +444,8 @@ cmd_bench() {
         prompt_id="$(jq -r .prompt_id <<<"$line")"
         length="$(jq -r .token_length <<<"$line")"
         [[ "$prompt_id" =~ ^[A-Za-z0-9_.-]+$ ]] || die "bad prompt_id in manifest: $prompt_id"
-        ctx="${CTX:-$(( length + n_predict + 128 ))}"
+        # ShareGPT/LongBench lengths are estimates (pipeline/prima_pipeline/prompts.py): +25%
+        ctx="${CTX:-$(( length * 5 / 4 + n_predict + 128 ))}"
         for (( rep = 1; rep <= repeat; rep++ )); do
             info "$prompt_id ($length tokens), run $rep/$repeat"
             start_workers "$overrides PRIMA_CTX=$ctx"
@@ -456,17 +458,20 @@ cmd_bench() {
     run_pipeline "${ids[0]}"
 }
 
-# ./penv prompts synthetic: build a prompt set and upload it to the env's results bucket
+# ./penv prompts <dataset>: build a prompt set and upload it to the env's results bucket
 cmd_prompts() {
     local dataset="${1:-}"
     [[ $# -gt 0 ]] && shift
-    [[ "$dataset" == "synthetic" ]] || die "usage: ./penv prompts synthetic [VERSION=v1] [LENGTHS=128,512,...] [ENV=prod]"
+    [[ "$dataset" =~ ^(synthetic|sharegpt|longbench)$ ]] \
+        || die "usage: ./penv prompts synthetic|sharegpt|longbench [VERSION=v1] [LENGTHS=...] [COUNT=n] [TASKS=a,b] [ENV=prod]"
     need terraform aws python3
     parse_kv "$@"
     select_env
     local version="${VERSION:-v1}" tmp bucket args=()
     [[ "$version" =~ ^[a-z0-9_.-]+$ ]] || die "VERSION may only have lowercase letters, digits, . _ -"
     [[ -n "${LENGTHS:-}" ]] && args+=(--lengths "$LENGTHS")
+    [[ -n "${COUNT:-}" ]] && args+=(--count "$COUNT")
+    [[ -n "${TASKS:-}" ]] && args+=(--tasks "$TASKS")
     tmp="$(mktemp -d)"
     PYTHONPATH="$root/pipeline" python3 -m prima_pipeline prompts "$dataset" --out "$tmp" --version "$version" "${args[@]}"
     if [[ -n "${PENV_DRY_RUN:-}" ]]; then bucket="prima-dryrun-results"; else bucket="$(tf_output results_bucket | jq -r .)"; fi

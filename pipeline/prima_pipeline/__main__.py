@@ -4,7 +4,10 @@ runs on a node's stock python3 with nothing to install).
     python3 -m prima_pipeline ingest --raw DIR --out DIR [--env NAME]
         raw zone (local copy) -> CSVs for sql/load.sql; prints a summary
     python3 -m prima_pipeline prompts synthetic --out DIR [--version v1] [--lengths 128,512]
-        write a synthetic prompt set to upload to s3://<results-bucket>/prompts/
+    python3 -m prima_pipeline prompts sharegpt  --out DIR [--version v1] [--lengths ...] [--count 3]
+    python3 -m prima_pipeline prompts longbench --out DIR [--version v1] [--tasks a,b] [--count 3]
+        write a prompt set to upload to s3://<results-bucket>/prompts/ (--count: prompts per
+        length bucket for sharegpt, per task for longbench)
 """
 
 import argparse
@@ -24,19 +27,35 @@ def main(argv=None):
     p.add_argument("--env", default="unknown", help="environment name for runs whose meta lacks one")
 
     p = sub.add_parser("prompts", help="build a prompt set")
-    p.add_argument("dataset", choices=["synthetic"])
+    p.add_argument("dataset", choices=["synthetic", "sharegpt", "longbench"])
     p.add_argument("--out", required=True)
     p.add_argument("--version", default="v1")
-    p.add_argument("--lengths", help="comma-separated token lengths (default: 128 to 16384)")
+    p.add_argument("--lengths", help="comma-separated token lengths / buckets (synthetic, sharegpt)")
+    p.add_argument("--count", type=int, help="prompts per bucket (sharegpt, default 3) or per task (longbench, default 3)")
+    p.add_argument("--tasks", help=f"comma-separated LongBench tasks (default: {','.join(prompts.LONGBENCH_DEFAULT)})")
+    p.add_argument("--source", help="local file or URL instead of the default download")
 
     args = parser.parse_args(argv)
     if args.command == "ingest":
         summary = ingest.ingest(args.raw, args.out, args.env)
         print(json.dumps(summary, indent=2))
     elif args.command == "prompts":
-        lengths = [int(n) for n in args.lengths.split(",")] if args.lengths else prompts.SYNTHETIC_LENGTHS
-        records = prompts.synthetic(args.out, args.version, lengths)
-        print(f"wrote {len(records)} prompts to {args.out}/synthetic/{args.version}/")
+        lengths = [int(n) for n in args.lengths.split(",")] if args.lengths else None
+        report = {}
+        if args.dataset == "synthetic":
+            records = prompts.synthetic(args.out, args.version, lengths or prompts.SYNTHETIC_LENGTHS)
+        elif args.dataset == "sharegpt":
+            records, report = prompts.sharegpt(
+                args.out, args.version, args.count or 3, lengths or prompts.SHAREGPT_BUCKETS,
+                **({"source": args.source} if args.source else {}))
+        else:
+            tasks = args.tasks.split(",") if args.tasks else prompts.LONGBENCH_DEFAULT
+            records, report = prompts.longbench(
+                args.out, args.version, tasks, args.count or 3,
+                **({"source": args.source} if args.source else {}))
+        print(f"wrote {len(records)} prompts to {args.out}/{args.dataset}/{args.version}/")
+        if report:
+            print(json.dumps(report))
     return 0
 
 
