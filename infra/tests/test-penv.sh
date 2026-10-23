@@ -134,6 +134,9 @@ expect "pipeline runs on prod's node 0" "on i-dryrun0: /opt/prima/pipeline/run.s
 out="$(penv db "select count(*) from runs" ENV=prod)"
 expect "db runs the query on node 0" "on i-dryrun0: /opt/prima/pipeline/query.sh select.+count.+from.+runs" "$out"
 
+out="$(penv db ENV=prod "select 1")"
+expect "db takes the SQL after the settings too" "on i-dryrun0: /opt/prima/pipeline/query.sh select.+1" "$out"
+
 out="$(penv db NAME=bob)"
 expect "db without SQL shows the summary" "on i-dryrun0: /opt/prima/pipeline/query.sh$" "$out"
 

@@ -483,10 +483,12 @@ cmd_prompts() {
 # ./penv db ["<sql>"]: query the env's database from node 0 (the only place that can
 # reach it); no SQL = row counts and TTFT by prompt length
 cmd_db() {
-    local sql=""
-    if [[ $# -gt 0 && ! "$1" =~ ^[A-Z_]+= ]]; then sql="$1"; shift; fi
+    local sql="" arg kvs=()
+    for arg in "$@"; do  # the SQL can come before or after KEY=VALUE settings
+        if [[ "$arg" =~ ^[A-Z_]+= ]]; then kvs+=("$arg"); else sql="$arg"; fi
+    done
     need terraform aws jq
-    parse_kv "$@"
+    parse_kv ${kvs[@]+"${kvs[@]}"}
     select_env
     local node0
     node0="$(instance_ids | head -1)"
