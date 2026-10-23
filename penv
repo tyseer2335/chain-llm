@@ -473,7 +473,7 @@ cmd_prompts() {
     [[ -n "${COUNT:-}" ]] && args+=(--count "$COUNT")
     [[ -n "${TASKS:-}" ]] && args+=(--tasks "$TASKS")
     tmp="$(mktemp -d)"
-    PYTHONPATH="$root/pipeline" python3 -m prima_pipeline prompts "$dataset" --out "$tmp" --version "$version" "${args[@]}"
+    PYTHONPATH="$root/pipeline" python3 -m prima_pipeline prompts "$dataset" --out "$tmp" --version "$version" ${args[@]+"${args[@]}"}  # macOS bash 3.2: empty array is "unbound"
     if [[ -n "${PENV_DRY_RUN:-}" ]]; then bucket="prima-dryrun-results"; else bucket="$(tf_output results_bucket | jq -r .)"; fi
     run aws s3 sync --region "$PRIMA_REGION" --only-show-errors "$tmp" "s3://$bucket/prompts/"
     rm -rf "$tmp"
@@ -483,10 +483,12 @@ cmd_prompts() {
 # ./penv db ["<sql>"]: query the env's database from node 0 (the only place that can
 # reach it); no SQL = row counts and TTFT by prompt length
 cmd_db() {
-    local sql=""
-    if [[ $# -gt 0 && ! "$1" =~ ^[A-Z_]+= ]]; then sql="$1"; shift; fi
+    local sql="" arg kvs=()
+    for arg in "$@"; do  # the SQL can come before or after KEY=VALUE settings
+        if [[ "$arg" =~ ^[A-Z_]+= ]]; then kvs+=("$arg"); else sql="$arg"; fi
+    done
     need terraform aws jq
-    parse_kv "$@"
+    parse_kv ${kvs[@]+"${kvs[@]}"}
     select_env
     local node0
     node0="$(instance_ids | head -1)"
