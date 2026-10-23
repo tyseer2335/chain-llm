@@ -69,6 +69,27 @@ class ParseLog(unittest.TestCase):
         self.assertIsNone(log["output_sha256"])
 
 
+class RealProdLog(unittest.TestCase):
+    """A real log from prod (Oct 22): Halda dropped ranks 1-3 and re-solved for rank 0."""
+
+    def setUp(self):
+        folder = Path(__file__).parent / "fixtures" / "real" / "runs" / "20261022T041842Z"
+        self.r = runs.build(folder, "prima-prod", set())
+
+    def test_uses_halda_final_allocation(self):
+        self.assertTrue(self.r.ok, self.r.reasons)
+        self.assertEqual(self.r.run["world"], 4)
+        self.assertEqual(self.r.run["layer_window"], [32, 0, 0, 0])
+        self.assertEqual(self.r.run["active_devices"], 1)
+        self.assertIn("device_dropped", self.r.run["flags"])
+
+    def test_timings_and_devices(self):
+        self.assertEqual((self.r.run["ttft_ms"], self.r.run["prompt_tokens"]), (2836.1, 12))
+        self.assertAlmostEqual(self.r.run["tpot_ms"], 400.565)
+        self.assertEqual([d["cpu_gflops_q4k"] for d in self.r.devices], [54.9, 54.3, 54.5, 22.0])
+        self.assertEqual([d["mem_total_gib"] for d in self.r.devices], [6.0, 5.0, 3.0, 1.0])
+
+
 class BuildRun(unittest.TestCase):
     prompt_ids = {"synthetic-v1-128", "synthetic-v1-512"}
 
@@ -80,6 +101,7 @@ class BuildRun(unittest.TestCase):
         self.assertEqual(r.run["layer_window"], [10, 10, 8, 4])
         self.assertEqual(r.run["scheduler"], "halda")
         self.assertEqual(r.run["flags"], [])
+        self.assertEqual(r.run["active_devices"], 4)
         self.assertAlmostEqual(r.run["tpot_ms"], 8123.9 / 63)
         self.assertEqual(len(r.devices), 4)
         phone = r.devices[3]

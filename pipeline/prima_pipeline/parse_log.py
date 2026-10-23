@@ -32,7 +32,11 @@ RING = re.compile(r"^\[prima-node\] \S+ rank=(\d+)/(\d+)", re.M)
 # common/common.cpp, llama_init_from_gpt_params (every rank prints its own)
 WINDOW = re.compile(r"^Using window size: (\d+), GPU layers: (\d+)", re.M)
 
-# common/common.cpp, assign_layers_to_device ("Allocation Strategy (by HiGHS)")
+# common/common.cpp, assign_layers_to_device ("Allocation Strategy (by HiGHS)"). Halda
+# prints one block per solve: when it drops weak devices ("Remove device ... (rank N)")
+# it solves again for the survivors, numbered 0.. in rank order. Only the last block counts.
+ALLOCATION = "----- Allocation Strategy (by HiGHS) -----"
+REMOVED = re.compile(r"^Remove device \S+ \(rank (\d+)\)", re.M)
 HALDA_K = re.compile(r"^\s+- k = (\d+)", re.M)
 HALDA_DEVICE = re.compile(
     r"^\s+- Device Index\s+: (\d+)\n"
@@ -63,8 +67,8 @@ def parse(text):
         "n_predict": None,
         "rank0_window": None,
         "world": None,
-        "rounds": first_int(HALDA_K, text),
-        "halda": {int(r): (int(w), int(g)) for r, w, g in HALDA_DEVICE.findall(text)},
+        "rounds": None,
+        "halda": {},  # rank -> (layer window, GPU layers) from Halda's final allocation
         "devices": parse_device_table(text),
         "output_sha256": None,
     }
@@ -76,6 +80,17 @@ def parse(text):
         out["ctx"], out["n_batch"], out["n_predict"] = int(m[1]), int(m[2]), int(m[3])
     if m := RING.search(text):
         out["world"] = int(m[2])
+    if ALLOCATION in text:
+        final = text.rsplit(ALLOCATION, 1)[1]
+        out["rounds"] = first_int(HALDA_K, final)
+        removed = {int(r) for r in REMOVED.findall(text)}
+        world = out["world"] or len(out["devices"]) or len(HALDA_DEVICE.findall(text))
+        kept = [r for r in range(world) if r not in removed]
+        for i, w, g in HALDA_DEVICE.findall(final):
+            if int(i) < len(kept):
+                out["halda"][kept[int(i)]] = (int(w), int(g))
+        for r in removed:
+            out["halda"][r] = (0, 0)
     if m := WINDOW.search(text):
         out["rank0_window"] = (int(m[1]), int(m[2]))
     if (output := printed_output(text)) is not None:

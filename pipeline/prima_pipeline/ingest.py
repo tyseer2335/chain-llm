@@ -24,7 +24,7 @@ COLUMNS = {
         "token_length", "length_bucket", "truncated", "s3_key", "text_sha256",
     ],
     "runs": [
-        "run_id", "started_at", "env", "cluster", "world", "system", "image", "model_id",
+        "run_id", "started_at", "env", "cluster", "world", "active_devices", "system", "image", "model_id",
         "prompt_id", "prompt_tokens", "decode_steps", "ctx", "n_batch", "n_predict",
         "temperature", "seed", "chunk_size", "scheduler", "rounds", "layer_window",
         "load_ms", "ttft_ms", "prefill_tok_per_s", "tpot_ms", "decode_tok_per_s",

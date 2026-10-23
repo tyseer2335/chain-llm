@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS runs (
     env              text NOT NULL,       -- prima-prod, prima-dev-<name>
     cluster          text NOT NULL,       -- profile name, or node names joined with +
     world            integer NOT NULL CHECK (world >= 1),
+    active_devices   integer,             -- devices that got layers (Halda can drop weak ones)
     system           text NOT NULL,       -- prima.cpp (baseline) or prima-batched
     image            text,                -- node image; the tag is the code version
     model_id         text NOT NULL REFERENCES models,
@@ -71,6 +72,9 @@ CREATE TABLE IF NOT EXISTS runs (
     raw_key          text NOT NULL,       -- where the raw log lives in the results bucket
     ingested_at      timestamptz NOT NULL DEFAULT now()
 );
+
+-- Columns added after the first release (CREATE TABLE IF NOT EXISTS skips existing tables)
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS active_devices integer;
 
 CREATE INDEX IF NOT EXISTS runs_model_cluster ON runs (model_id, cluster, system);
 
