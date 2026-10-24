@@ -17,6 +17,8 @@ db_psql -- -c "select 'runs' as table_name, count(*) as rows from runs
     union all select 'prompts', count(*) from prompts
     union all select 'rejected_runs', count(*) from rejected_runs
     union all select 'reference_results', count(*) from reference_results" \
-  -c "select system, model_id, cluster, length_bucket, n_runs,
-             round(median_ttft_ms) as median_ttft_ms, round(median_tpot_ms::numeric, 1) as median_tpot_ms
-      from ttft_by_prompt_length order by 1, 2, 3, 4"
+  -c "select system, model_id, cluster, split, length_bucket, n_runs,
+             round(median_ttft_ms) as median_ttft_ms,
+             round(median_prefill_ms_per_token::numeric) as prefill_ms_per_tok,
+             round(median_tpot_ms::numeric) as median_tpot_ms
+      from ttft_by_prompt_length order by 1, 2, 3, 4, 5"

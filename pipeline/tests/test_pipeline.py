@@ -136,7 +136,7 @@ class Ingest(unittest.TestCase):
     def test_fixture_bucket(self):
         with tempfile.TemporaryDirectory() as out:
             summary = ingest.ingest(RAW, out, "prima-dev-x")
-            self.assertEqual((summary["runs_seen"], summary["runs_loaded"], summary["runs_rejected"]), (6, 3, 3))
+            self.assertEqual((summary["runs_seen"], summary["runs_loaded"], summary["runs_rejected"]), (7, 4, 3))
             self.assertIn("duplicate of run 20261022T150000Z", summary["rejected"]["20261022T151500Z"][0])
             with open(Path(out) / "runs.csv", newline="") as f:
                 rows = list(csv.DictReader(f))
