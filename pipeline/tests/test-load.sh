@@ -35,15 +35,17 @@ expect() {
 load
 load  # again: must be a no-op
 
-expect "clean runs loaded once" 3 "select count(*) from runs"
-expect "one device row per rank (3 runs x 4 nodes)" 12 "select count(*) from run_devices"
+expect "clean runs loaded once" 4 "select count(*) from runs"
+expect "one device row per rank (4 runs x 4 nodes)" 16 "select count(*) from run_devices"
 expect "bad runs quarantined with reasons" 3 "select count(*) from rejected_runs where cardinality(reasons) > 0"
 expect "model metadata from the log" "32|4096" "select num_layers || '|' || hidden_dim from models"
 expect "prompts from the manifest" 2 "select count(*) from prompts"
 expect "every pipeline run audited" 2 "select count(*) from pipeline_runs"
-expect "TTFT by prompt length" "512|2" \
-    "select length_bucket || '|' || n_runs from ttft_by_prompt_length where cluster = 'hetero-4'"
-expect "bottleneck estimate per Halda run" 2 "select count(*) from run_bottleneck"
+expect "TTFT by prompt length leaves the outlier out" "halda|512|2" \
+    "select split || '|' || length_bucket || '|' || n_runs from ttft_by_prompt_length where cluster = 'hetero-4'"
+expect "a cold-start decode speed is an outlier" "20261022T153000Z|{tpot_ms}" \
+    "select run_id || '|' || metrics::text from run_outliers"
+expect "bottleneck estimate per Halda run" 3 "select count(*) from run_bottleneck"
 expect "repeat runs at temp 0 print the same output" "t" \
     "select outputs_match from correctness_checks where prompt_id = 'synthetic-v1-512'"
 expect "no speedups before prima-batched runs exist" 0 "select count(*) from speedup_vs_baseline"

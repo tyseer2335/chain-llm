@@ -81,9 +81,13 @@ every old run.
   measurements), `ad_hoc_prompt` (typed prompt, not from a set), `sampled_output`
   (temperature > 0, so outputs can't be compared), `device_dropped` (Halda gave a device
   no layers), `legacy_meta` / `no_cluster_config` (runs from before `meta.json`).
-- **Outliers**: `run_outliers` lists runs more than 3 median absolute deviations from
-  similar runs (same system, model, cluster, prompt length); `ttft_by_prompt_length` and
-  `speedup_vs_baseline` leave them out. The flex/t3 instances can be throttled mid-run.
+- **Outliers**: `run_outliers` lists runs whose prefill time per token or decode time
+  per token is far from similar runs (same system, model, cluster, layer split and length
+  bucket): more than 3 median absolute deviations and more than 10% of the median.
+  `ttft_by_prompt_length` and `speedup_vs_baseline` leave them out. The flex/t3 instances
+  can be throttled mid-run, and a cold start (first run after boot) decodes slowly.
+- **Configurations**: summaries never mix layer splits. `split` is `halda` when Halda
+  chose the layers (it may drop devices) or the fixed split, e.g. `8,8,8,8`.
 - **Units**: everything in ms, GiB, GB/s and GFLOPS; profile sizes like `1536m` become GB.
 
 ## Tables
