@@ -104,6 +104,8 @@ expect "run MODEL= accepts presets and checks the nodes have it" \
 
 out="$(penv run NAME=bob PROMPT="hi there" TEMP=0)"
 expect "run records the run on rank 0 for the pipeline" "run-prompt.sh [0-9]{8}T[0-9]{6}Z PRIMA_TEMP=0 PRIMA_PROMPT=hi.+there" "$out"
+out="$(penv run NAME=bob PROMPT=hi STAGE_TIMING=1)"
+expect "run passes STAGE_TIMING to the ring" "run-prompt.sh [0-9TZ]+ PRIMA_STAGE_TIMING=1 PRIMA_PROMPT=hi" "$out"
 expect "run loads the result into the database" "/opt/prima/pipeline/run.sh" "$out"
 
 out="$(penv run NAME=bob PIPELINE=0)"

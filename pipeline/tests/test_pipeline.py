@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from prima_pipeline import ingest, parse_log, prompts, runs
+from prima_pipeline import ingest, parse_log, prompts, runs, stages
 
 RAW = Path(__file__).parent / "fixtures" / "raw"
 GOOD = RAW / "runs" / "20261022T150000Z"
@@ -220,6 +220,56 @@ class RealPromptSets(unittest.TestCase):
             self.assertEqual(report["truncated"], 1)
             with self.assertRaises(ValueError):
                 prompts.longbench(tmp, "t2", ["nope"], source=src)
+
+
+# Two devices, one round, a 6-token prompt in chunks of 4 and 2, then one generated
+# token. Rank 0 embeds (sub 0), rank 1 runs its layers, rank 0 runs its layers (sub 1)
+# and the output head (sub 2). Wall clocks are in microseconds.
+STAGE_LOG = """\
+generate: n_ctx = 64, n_batch = 2048, n_predict = 1, n_keep = 1
+hello
+llama_perf_context_print: prompt eval time =     100.00 ms /     6 tokens (   16.67 ms per token,    60.00 tokens per second)
+stage_timing: decode=0 chunk=0 rank=0 sub=0 n_tokens=4 prep_us=1000 wait_us=0 compute_us=1000 post_us=0 recv_wall_us=0 send_wall_us=5000000
+stage_timing: decode=0 chunk=0 rank=1 sub=0 n_tokens=4 prep_us=1000 wait_us=4000 compute_us=40000 post_us=0 recv_wall_us=5002000 send_wall_us=5043000
+stage_timing: decode=0 chunk=0 rank=0 sub=1 n_tokens=4 prep_us=0 wait_us=45000 compute_us=20000 post_us=2000 recv_wall_us=5046000 send_wall_us=0
+stage_timing: decode=0 chunk=0 rank=0 sub=2 n_tokens=4 prep_us=0 wait_us=0 compute_us=1000 post_us=0 recv_wall_us=0 send_wall_us=0
+stage_timing: decode=0 chunk=1 rank=0 sub=0 n_tokens=2 prep_us=0 wait_us=0 compute_us=1000 post_us=0 recv_wall_us=0 send_wall_us=6000000
+stage_timing: decode=0 chunk=1 rank=1 sub=0 n_tokens=2 prep_us=0 wait_us=30000 compute_us=19000 post_us=0 recv_wall_us=6001000 send_wall_us=6020000
+stage_timing: decode=0 chunk=1 rank=0 sub=1 n_tokens=2 prep_us=0 wait_us=21000 compute_us=9000 post_us=0 recv_wall_us=6021000 send_wall_us=0
+stage_timing: decode=0 chunk=1 rank=0 sub=2 n_tokens=2 prep_us=0 wait_us=0 compute_us=1000 post_us=0 recv_wall_us=0 send_wall_us=0
+stage_timing: decode=1 chunk=0 rank=0 sub=0 n_tokens=1 prep_us=0 wait_us=0 compute_us=900000 post_us=0 recv_wall_us=0 send_wall_us=7000000
+stage_timing: decode=1 chunk=0 rank=1 sub=0 n_tokens=1 prep_us=0 wait_us=0 compute_us=900000 post_us=0 recv_wall_us=7001000 send_wall_us=7002000
+stage_timing: decode=1 chunk=0 rank=0 sub=1 n_tokens=1 prep_us=0 wa
+"""
+
+
+class Stages(unittest.TestCase):
+    def test_parses_stage_lines_and_skips_a_cut_off_one(self):
+        found = parse_log.parse_stage_timings(STAGE_LOG)
+        self.assertEqual(len(found), 10)
+        self.assertEqual(found[1]["rank"], 1)
+        self.assertEqual(found[1]["compute_us"], 40000)
+
+    def test_stage_lines_stay_out_of_the_output_fingerprint(self):
+        output = parse_log.printed_output(STAGE_LOG)
+        self.assertTrue(output.endswith("hello"))
+        self.assertNotIn("stage_timing", output)
+
+    def test_summary_covers_the_prompt_only(self):
+        s = stages.summarize(STAGE_LOG)
+        self.assertEqual(s["chunks"], 2)
+        self.assertEqual(s["chunk_tokens"], 4)
+        # rank 0: 1+1+20+2+1 (chunk 0) + 1+9+1 (chunk 1); rank 1: 1+40 + 19
+        self.assertEqual(s["devices"][0]["busy_ms"], 36.0)
+        self.assertEqual(s["devices"][1]["busy_ms"], 60.0)
+        self.assertEqual(s["links_ms"], {"0->1": 3.0, "1->0": 4.0})
+        self.assertEqual(s["bottleneck"], "rank 1")
+        self.assertEqual(s["accounted_ms"], 103.0)
+        self.assertEqual(s["ceiling"], 1.72)          # 103 / 60
+        self.assertEqual(s["ceiling_devices_only"], 1.6)  # 96 / 60
+
+    def test_no_stage_timings(self):
+        self.assertIsNone(stages.summarize("generate: n_ctx = 64, n_batch = 8, n_predict = 1\n"))
 
 
 if __name__ == "__main__":

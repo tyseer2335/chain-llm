@@ -46,6 +46,10 @@ HALDA_DEVICE = re.compile(
     re.M,
 )
 
+# src/llama.cpp, llama_perf_context_print (only with PRIMA_STAGE_TIMING=1 on rank 0):
+# "stage_timing: decode=1 chunk=0 rank=1 sub=0 n_tokens=256 prep_us=3600 wait_us=6959 ..."
+STAGE = re.compile(r"^stage_timing: (.*)$", re.M)
+
 PARAM_UNITS = {"K": 1e3, "M": 1e6, "B": 1e9, "T": 1e12}
 
 
@@ -144,6 +148,23 @@ def parse_device_table(text):
         for rank, value in zip(ranks, row[1:]):
             devices[rank][row[0]] = value
     return devices
+
+
+def parse_stage_timings(text):
+    """Per-stage timings, in the order the chunk went around the ring.
+
+    One dict per stage (a device running one of its sub-graphs on one chunk), with
+    integer values keyed as printed: decode, chunk, rank, sub, n_tokens, prep_us,
+    wait_us, compute_us, post_us, recv_wall_us, send_wall_us. Empty if the run didn't
+    record them.
+    """
+    stages = []
+    for line in STAGE.findall(text):
+        try:
+            stages.append({k: int(v) for k, v in (kv.split("=") for kv in line.split())})
+        except ValueError:
+            continue  # a cut-off line at the end of a killed run
+    return stages
 
 
 def printed_output(text):
