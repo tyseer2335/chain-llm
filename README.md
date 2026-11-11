@@ -21,7 +21,8 @@ This is our CSC490 (Fall 2026) project. We build on [prima.cpp](https://github.c
 9. [How prod works](#how-prod-works)
 10. [Team rules](#team-rules)
 11. [Project status](#project-status)
-12. [Credits and license](#credits-and-license)
+12. [Work plan: who does what](#work-plan-who-does-what)
+13. [Credits and license](#credits-and-license)
 
 ---
 
@@ -394,6 +395,55 @@ branch ─► local check ─► your dev env ─► PR + CI ─► merge ─►
 | Compressed activations | ⏳ Not started |
 
 Infrastructure work is on the `infra/part4` branch until merged. See [`docs/infra.md`](docs/infra.md) for how to use it and [`docs/infra-plan.md`](docs/infra-plan.md) for the plan and costs.
+
+## Work plan: who does what
+
+Two people work on the research changes, on two tracks that touch different files. One builds the pipelining. The other builds what we need to measure it and to show the output is still correct.
+
+| Track | Owner | Main files |
+|---|---|---|
+| **A. Pipelining engine** | _name to fill in_ | `src/llama.cpp` |
+| **B. Measurement, testing and cluster** | _name to fill in_ | `penv`, `infra/`, `pipeline/`, later `common/common.cpp` |
+
+The design, the cost model and the checks behind this plan are in `docs/pipelining-design.md` (added in [PR #20](https://github.com/UofT-CSC490-F2026/prima-batched/pull/20), together with the per-stage timing that Track B uses).
+
+### Track A: pipelining engine
+
+Tasks are in order. Each one builds on the one before.
+
+1. **Rank 0 prototype.** Rank 0 sends every chunk into the ring without waiting for the previous one to come back, then receives them in order. This only changes rank 0, and it covers rings where each device runs its layers once.
+2. **Tagged messages.** Each message carries a chunk number and a lap number, so a device can tell chunks apart.
+3. **Per-chunk state on the workers.** Today each device assumes one chunk is in progress. This task removes that assumption. It is the hardest part.
+4. **Flow control and fallback.** Limit how many chunks are in the ring at once, and fall back to today's behaviour when pipelining isn't safe.
+5. **Low-memory rings.** For rings where a chunk goes around several times, process all chunks for one lap before starting the next, so each device loads each slice of layers once per prompt.
+
+### Track B: measurement, testing and cluster
+
+Tasks 1 to 3 run against the unmodified system, so they can start right away.
+
+1. **`PRIMA_UBATCH` setting and chunk-size sweep.** Every device must use the same chunk size (`-ub`) or the ring hangs, and the node scripts have no setting for it. Add one, then run the same prompt at chunk sizes 32, 64, 128, 256 and 512 with `STAGE_TIMING=1`. The result is the fixed cost per chunk on each device and the chunk size Track A should use.
+2. **Correctness test.** A script that runs a prompt several times on the old and the new build and compares the outputs. The unmodified system already gives a different output in about 3% of runs at temperature 0, so the test compares mismatch rates, not single runs.
+3. **AWS cluster and baseline.** Apply the prod Terraform, then run the stage timing on the real rings. This gives the baseline numbers and the speedup limit for each ring.
+4. **Benchmarks.** Store stage timings in the database and report time-to-first-token before and after, across prompt lengths and rings. The "before" half can be done early. The "after" half needs Track A's prototype.
+5. **Layer split tuned for pipelining.** Today's split (`assign_layers_to_device` in `common/common.cpp`) minimises the total work across devices. Pipelining is limited by the slowest device, so a split that balances the devices should do better. This can be written at any time but only shows a gain once pipelining works.
+
+### Where the tracks meet
+
+| Track A needs | From Track B | When |
+|---|---|---|
+| The chunk size to use | Task 1, the sweep | Before the prototype's final numbers. Use 256 until then. |
+| A pass/fail check on the output | Task 2, the correctness test | When the prototype first runs |
+| Real before/after numbers | Tasks 3 and 4 | After the prototype works locally |
+
+Two rules keep the tracks from colliding:
+
+- **Only Track A edits the processing loop** (`llama_decode_internal` in `src/llama.cpp`) until the prototype is merged.
+- **Agree before changing the `stage_timing:` log lines.** Track B's summary (`python -m prima_pipeline stages`) assumes one chunk is in the ring at a time. Once chunks overlap, the link times it reports are no longer right, so the summary has to change together with the engine.
+
+### Not assigned yet
+
+- **Compressed activations.** This doesn't depend on pipelining. Whoever is free first takes it, most likely Track B after the "before" benchmarks.
+- **Why the output isn't always repeatable.** Only needed if the correctness test can't tell our bugs apart from the mismatch that already exists.
 
 ## Running prima.cpp by hand
 
