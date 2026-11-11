@@ -266,8 +266,9 @@ Run it in the local sandbox (`./penv local`) and on `small-2` with a fixed
 **Commit to the full design if:** hashes match and measured speedup is within about 20%
 of the simulator's prediction.
 
-**Status: built and checked on a laptop for output. Speed still has to be measured on
-separate machines.**
+**Status: built, checked on a laptop for output, and measured on a dev cluster of four
+separate machines (about 1.44 times faster on a two-chunk prompt, same output). Numbers
+for the report still have to come from prod.**
 
 How to use it: set `PRIMA_PIPELINE=1` on rank 0 (`./penv run ... PIPELINE_PROMPT=1`). It
 applies when the prompt has more than one chunk and rank 0 has one layer window. Anything
@@ -290,6 +291,33 @@ What the laptop runs showed (Llama-3.2-1B, CPU, all devices on one machine):
   unrelated copies of the model run side by side also slowed each other, by about 1.45
   times. The laptop was also busy with other programs during these runs. So these
   numbers say little about a real ring, where each device has its own processor.
+
+What the dev cluster runs showed (2026-11-11, `hetero-4` profile, Llama-3.1-8B Q4_K_M,
+`LAYER_WINDOW=12,12,6,2`, a 901-token prompt in two chunks of 512 and 389 tokens,
+`TEMP=0 SEED=1`):
+
+| Pair | Prompt time, pipelining off | Prompt time, pipelining on | Speedup |
+|---|---|---|---|
+| 1 | 230.3 s | 164.5 s | 1.40x |
+| 2 | 236.2 s | 161.1 s | 1.47x |
+| 3 | 237.8 s | 164.4 s | 1.45x |
+
+- **Output:** the generated text was identical in all six runs.
+- **Speed:** about 235 s down to about 163 s. The cost model predicted about 160 s from
+  the per-device times of the first unpipelined run, so the measurement is within a few
+  percent of the prediction.
+- **No slowdown per device:** each device took the same time per chunk with pipelining
+  on or off (for example rank 1 took about 52 s for the 512-token chunk both ways). The
+  whole gain comes from devices no longer waiting for the first chunk to finish its
+  trip. Generation speed did not change.
+
+Limits of these runs:
+
+- They are from a dev environment, so they are a check, not numbers for the report.
+- The prompt had only two chunks. More chunks should give a larger gain; not yet run.
+- The layer split was set by hand. The automatic split put all 32 layers on rank 0 for
+  this prompt, which leaves a ring of one device where pipelining has nothing to do, and
+  rank 0 prints no `pipeline:` line in that case.
 
 One note for the timing summary: with pipelining on, `python -m prima_pipeline stages`
 counts the time a chunk waits in a device's queue as link time, so its link and ceiling
