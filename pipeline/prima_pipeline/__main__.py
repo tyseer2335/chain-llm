@@ -8,13 +8,16 @@ runs on a node's stock python3 with nothing to install).
     python3 -m prima_pipeline prompts longbench --out DIR [--version v1] [--tasks a,b] [--count 3]
         write a prompt set to upload to s3://<results-bucket>/prompts/ (--count: prompts per
         length bucket for sharegpt, per task for longbench)
+    python3 -m prima_pipeline stages RANK0_LOG [--json]
+        where prompt time goes per device and link, and the best possible pipeline
+        speedup (needs a run made with PRIMA_STAGE_TIMING=1)
 """
 
 import argparse
 import json
 import sys
 
-from . import ingest, prompts
+from . import ingest, prompts, stages
 
 
 def main(argv=None):
@@ -35,10 +38,21 @@ def main(argv=None):
     p.add_argument("--tasks", help=f"comma-separated LongBench tasks (default: {','.join(prompts.LONGBENCH_DEFAULT)})")
     p.add_argument("--source", help="local file or URL instead of the default download")
 
+    p = sub.add_parser("stages", help="per-device prompt time and the pipeline speedup ceiling")
+    p.add_argument("log", help="a rank0.log from a run with PRIMA_STAGE_TIMING=1")
+    p.add_argument("--json", action="store_true", help="print the summary as JSON")
+
     args = parser.parse_args(argv)
     if args.command == "ingest":
         summary = ingest.ingest(args.raw, args.out, args.env)
         print(json.dumps(summary, indent=2))
+    elif args.command == "stages":
+        with open(args.log, errors="replace") as f:
+            summary = stages.summarize(f.read())
+        if summary is None:
+            print("no stage timings in this log (run with PRIMA_STAGE_TIMING=1)", file=sys.stderr)
+            return 1
+        print(json.dumps(summary, indent=2) if args.json else stages.render(summary))
     elif args.command == "prompts":
         lengths = [int(n) for n in args.lengths.split(",")] if args.lengths else None
         report = {}
