@@ -266,6 +266,35 @@ Run it in the local sandbox (`./penv local`) and on `small-2` with a fixed
 **Commit to the full design if:** hashes match and measured speedup is within about 20%
 of the simulator's prediction.
 
+**Status: built and checked on a laptop for output. Speed still has to be measured on
+separate machines.**
+
+How to use it: set `PRIMA_PIPELINE=1` on rank 0 (`./penv run ... PIPELINE_PROMPT=1`). It
+applies when the prompt has more than one chunk and rank 0 has one layer window. Anything
+else takes the normal path. The other devices run unchanged code.
+
+Rank 0's log says which path a prompt took: `pipeline: on, sent N chunks ...` or
+`pipeline: off for this batch ...`. Check for it before comparing times, because a prompt
+that took the normal path looks the same as "pipelining gave no speedup".
+
+What the laptop runs showed (Llama-3.2-1B, CPU, all devices on one machine):
+
+- **Output:** 24 runs, half with pipelining and half without, gave the same output in
+  every pair of settings tried: 2 devices (`8,8`) at chunk sizes 256 and 128, and 3
+  devices (`5,5,6`) at chunk sizes 128 and 64.
+- **Order of work:** the stage timings show rank 0 sending every chunk within about a
+  millisecond, and the next device starting each chunk as soon as it finished the one
+  before, with almost no waiting.
+- **Speed:** only 2% to 14% faster. On one laptop the devices share the same processor,
+  so when two of them work at once each one takes 1.5 to 2 times as long per chunk. Two
+  unrelated copies of the model run side by side also slowed each other, by about 1.45
+  times. The laptop was also busy with other programs during these runs. So these
+  numbers say little about a real ring, where each device has its own processor.
+
+One note for the timing summary: with pipelining on, `python -m prima_pipeline stages`
+counts the time a chunk waits in a device's queue as link time, so its link and ceiling
+numbers are wrong for pipelined runs. The per-device compute times are still right.
+
 ## Build order
 
 After validation passes:
