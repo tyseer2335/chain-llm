@@ -129,7 +129,7 @@ struct stage_time {
     uint32_t rank         = 0;
     uint32_t sub_gf       = 0; // index of the sub-graph on this device
     uint32_t n_tokens     = 0; // tokens in the chunk
-    uint32_t reserved     = 0;
+    uint32_t chunk_id     = 0; // index of the chunk in its llama_decode call, from 0
     int64_t  prep_us      = 0; // per-chunk setup (KV slot, graph build); first stage of a chunk only
     int64_t  wait_us      = 0; // blocked waiting for activations
     int64_t  compute_us   = 0; // set inputs, compute the sub-graph, copy the result out
@@ -137,6 +137,21 @@ struct stage_time {
     int64_t  recv_wall_us = 0; // wall clock when the activations arrived (0 = nothing received)
     int64_t  send_wall_us = 0; // wall clock just before sending (0 = nothing sent)
 };
+
+// Identity of one activation message. Every device knows how the batch splits into
+// chunks, so the tag only has to say which chunk this is and which round of the ring
+// it is on. For now a device checks the tag against what it expects and stops if they
+// differ. Later it will act on the tag, which lets rank 0 choose the order of work.
+struct chunk_tag {
+    uint32_t version  = 0; // 0 = no tag received, 1 = this layout
+    uint32_t chunk_id = 0; // index of the chunk in this llama_decode call, from 0
+    uint32_t round_id = 0; // which round's layers the receiver should run, from 0
+    uint32_t n_tokens = 0; // tokens in the chunk
+    int32_t  pos_0    = 0; // position of the chunk's first token
+    uint32_t flags    = 0; // CHUNK_TAG_LAST
+};
+
+enum { CHUNK_TAG_LAST = 1 }; // last chunk of the batch
 
 struct stage_log_entry {
     int32_t    decode_id; // llama_decode call on rank 0, counted from 0
@@ -18093,7 +18108,8 @@ static int llama_recv_meta(zmq::socket_t & socket, struct sync_meta * meta) {
 }
 
 static void llama_send_tensors(zmq::socket_t & socket, struct llama_ubatch * ubatch, struct input_tensors * tensors,
-                               const std::vector<stage_time> * trace = nullptr) {
+                               const std::vector<stage_time> * trace = nullptr,
+                               const chunk_tag * tag = nullptr) {
     try {
         std::vector<zmq::message_t> send_msgs;
         size_t buf_size = 0;
@@ -18117,6 +18133,13 @@ static void llama_send_tensors(zmq::socket_t & socket, struct llama_ubatch * uba
             send_msgs.emplace_back(trace->data(), n_stages * sizeof(stage_time));
         }
 
+        if (tag) {
+            const int64_t tag_size = sizeof(chunk_tag);
+            send_msgs.emplace_back("tag", strlen("tag"));
+            send_msgs.emplace_back(&tag_size, sizeof(tag_size));
+            send_msgs.emplace_back(tag, sizeof(chunk_tag));
+        }
+
         zmq::send_multipart(socket, send_msgs);
     } catch (const zmq::error_t& e) {
         LLAMA_LOG_INFO("Failed to send tensor data: %s\n", e.what());
@@ -18124,9 +18147,13 @@ static void llama_send_tensors(zmq::socket_t & socket, struct llama_ubatch * uba
 }
 
 static void llama_recv_tensors(zmq::socket_t & socket, struct llama_ubatch * ubatch, const bool is_out_embd=false,
-                               std::vector<stage_time> * trace = nullptr) {
+                               std::vector<stage_time> * trace = nullptr,
+                               chunk_tag * tag = nullptr) {
     if (trace) {
         trace->clear();
+    }
+    if (tag) {
+        *tag = chunk_tag(); // version 0 until one arrives
     }
     std::vector<zmq::message_t> recv_msgs;
     if (!zmq::recv_multipart(socket, std::back_inserter(recv_msgs))) {
@@ -18153,6 +18180,10 @@ static void llama_recv_tensors(zmq::socket_t & socket, struct llama_ubatch * uba
             if (n_stages > 0 && data_msg.size() == n_stages * sizeof(stage_time)) {
                 trace->resize(n_stages);
                 std::memcpy(trace->data(), data_msg.data(), data_msg.size());
+            }
+        } else if (key == "tag" && tag) {
+            if (data_msg.size() == sizeof(chunk_tag)) {
+                std::memcpy(tag, data_msg.data(), sizeof(chunk_tag));
             }
         }
     }
@@ -18386,7 +18417,7 @@ static int llama_decode_internal(
     }
     auto stage_log_add = [&](const stage_time & t) {
         if (lctx.stage_log.size() < 1000000) { // bound memory in long-running servers
-            lctx.stage_log.push_back({lctx.stage_decode_id, stage_chunk_id, t});
+            lctx.stage_log.push_back({lctx.stage_decode_id, (int32_t)t.chunk_id, t});
         }
     };
 
@@ -18551,8 +18582,17 @@ static int llama_decode_internal(
             stage_time st;
             st.rank     = my_rank;
             st.sub_gf   = 0;
+            st.chunk_id = n_sent;
             st.n_tokens = n_tokens;
             st.prep_us  = ggml_time_us() - t_chunk_start_us;
+
+            chunk_tag tag;
+            tag.version  = 1;
+            tag.chunk_id = n_sent;
+            tag.round_id = 0;
+            tag.n_tokens = n_tokens;
+            tag.pos_0    = ubatch.pos[0];
+            tag.flags    = lctx.sbatch.n_tokens == 0 ? CHUNK_TAG_LAST : 0;
 
             ubatch.activate_input  = true;
             ubatch.activate_output = false;
@@ -18575,7 +18615,7 @@ static int llama_decode_internal(
                 stage_trace.push_back(st);
             }
             struct input_tensors tensors = {inp_embd, lctx.inp_pos};
-            llama_send_tensors(*lctx.send_socket, &ubatch, &tensors, &stage_trace);
+            llama_send_tensors(*lctx.send_socket, &ubatch, &tensors, &stage_trace, &tag);
             n_sent++;
         }
 
@@ -18705,6 +18745,17 @@ static int llama_decode_internal(
         bool           is_last_l = false;
         GGML_ASSERT(my_rank == 0 || n_world > 1);
 
+        // Identity of this chunk's messages. Rank 0 writes it and sets the round each
+        // time it sends. A worker takes it from what it receives and passes it on.
+        chunk_tag tag;
+        if (my_rank == 0) {
+            tag.version  = 1;
+            tag.chunk_id = (uint32_t)stage_chunk_id;
+            tag.n_tokens = n_tokens;
+            tag.pos_0    = ubatch.pos[0];
+            tag.flags    = lctx.sbatch.n_tokens == 0 ? CHUNK_TAG_LAST : 0;
+        }
+
         // timings of the stages this chunk has passed since it last left rank 0
         std::vector<stage_time> stage_trace;
         int64_t stage_prep_us = ggml_time_us() - t_chunk_start_us;
@@ -18721,6 +18772,7 @@ static int llama_decode_internal(
             stage_time st;
             st.rank     = my_rank;
             st.sub_gf   = (uint32_t)i;
+            st.chunk_id = (uint32_t)stage_chunk_id;
             st.n_tokens = n_tokens;
             st.prep_us  = stage_prep_us;
             st.post_us  = lctx.stage_post_us;
@@ -18730,9 +18782,26 @@ static int llama_decode_internal(
             // receive data from other nodes
             if (n_world > 1 && !(my_rank == 0 && i == 0) && !(my_rank == 0 && is_last_l)) {
                 const int64_t t_wait_us = ggml_time_us();
-                llama_recv_tensors(*lctx.recv_socket, &ubatch, is_out_embd, &stage_trace);
+                chunk_tag rx;
+                llama_recv_tensors(*lctx.recv_socket, &ubatch, is_out_embd, &stage_trace, &rx);
                 st.wait_us      = ggml_time_us() - t_wait_us;
                 st.recv_wall_us = wall_time_us();
+
+                // The message must be for the chunk and round this device is on. A worker's
+                // sub-graph i is its layers for round i. Rank 0's sub-graph 0 is the
+                // embedding, so its sub-graph i takes the activations of round i - 1.
+                const uint32_t want_round = my_rank == 0 ? (uint32_t)i - 1 : (uint32_t)i;
+                if (rx.version != 1 || rx.chunk_id != (uint32_t)stage_chunk_id
+                        || rx.round_id != want_round || rx.n_tokens != n_tokens) {
+                    LLAMA_LOG_ERROR("%s: rank %u expected chunk %d round %u with %u tokens, "
+                        "but received tag version %u chunk %u round %u with %u tokens\n",
+                        __func__, my_rank, stage_chunk_id, want_round, n_tokens,
+                        rx.version, rx.chunk_id, rx.round_id, rx.n_tokens);
+                    GGML_ABORT("activation message out of order");
+                }
+                if (my_rank != 0) {
+                    tag = rx;
+                }
 
                 if (my_rank == 0) {
                     // the chunk is back: keep the ring's timings for this round
@@ -18808,7 +18877,12 @@ static int llama_decode_internal(
                     st.send_wall_us = wall_time_us();
                     stage_trace.push_back(st);
                 }
-                llama_send_tensors(*s, &ubatch, &tensors, &stage_trace);
+                if (my_rank == 0) {
+                    // after the embedding (i == 0) comes round 0; after rank 0's layers
+                    // for round i - 1 comes round i
+                    tag.round_id = (uint32_t)i;
+                }
+                llama_send_tensors(*s, &ubatch, &tensors, &stage_trace, &tag);
                 stage_trace.clear();
             } else if (stage_timing) {
                 stage_log_add(st);
