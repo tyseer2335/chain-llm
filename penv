@@ -67,6 +67,7 @@ parse_kv() {
             PROFILE|TAG|ENV|MODEL|PROMPT|N_PREDICT|CTX|LAYER_WINDOW|NAME) ;;
             TEMP|SEED|PIPELINE|PROMPT_SET|REPEAT|LENGTHS|VERSION|COUNT|TASKS) ;;  # run, bench, prompts
             STAGE_TIMING) ;;                   # run, bench
+            PIPELINE_PROMPT) ;;                # run, bench
             NODES|PORT|SPLIT|BUILD|SYSTEM) ;;  # ./penv local
             SPOT) ;;                           # ./penv up
             *) die "unknown setting '${kv%%=*}'" ;;
@@ -299,6 +300,7 @@ Setup:
 Options: PROFILE=  TAG=  NAME=<dev name>  SPOT=0  MODEL=  PROMPT=  N_PREDICT=  LAYER_WINDOW=
          TEMP=  SEED=  PIPELINE=0 (run/bench without loading the database)
          STAGE_TIMING=1 (run/bench: log per-device timings; see docs/pipelining-design.md)
+         PIPELINE_PROMPT=1 (run/bench: rank 0 sends every prompt chunk before waiting; prototype)
          PENV_DRY_RUN=1 prints commands instead of running them; PENV_YES=1 skips prompts
 EOF
 }
@@ -360,7 +362,7 @@ cmd_ssh() {
 }
 
 # ring_overrides: the per-run settings (MODEL= N_PREDICT= CTX= LAYER_WINDOW= TEMP= SEED=
-# STAGE_TIMING=)
+# STAGE_TIMING= PIPELINE_PROMPT=)
 # as " KEY=VALUE" launch.sh arguments in $overrides; checks every node has MODEL
 ring_overrides() {
     overrides=""
@@ -377,6 +379,7 @@ ring_overrides() {
     [[ -n "${TEMP:-}" ]]         && overrides+=" PRIMA_TEMP=$TEMP"
     [[ -n "${SEED:-}" ]]         && overrides+=" PRIMA_SEED=$SEED"
     [[ -n "${STAGE_TIMING:-}" ]] && overrides+=" PRIMA_STAGE_TIMING=$STAGE_TIMING"
+    [[ -n "${PIPELINE_PROMPT:-}" ]] && overrides+=" PRIMA_PIPELINE=$PIPELINE_PROMPT"
     true
 }
 
