@@ -18555,8 +18555,17 @@ static int llama_decode_internal(
     bool pipelined = false;
     // asked for, and there is more than one chunk to overlap
     const bool pipeline_wanted = my_rank == 0 && n_world > 1 && pipeline_enabled() && n_tokens_all > n_ubatch;
+    // One round means every layer is covered by one pass over the devices. Rank 0's
+    // sub-graph count alone does not show this: rank 0 can have layers in one round only
+    // while a worker holds the model's last layers in a second round.
+    uint32_t layer_window_sum = 0;
+    for (uint32_t r = 0; r < n_world; ++r) {
+        layer_window_sum += cparams.n_layer_window[r];
+    }
+    const bool one_round = layer_window_sum >= hparams.n_layer;
     if (pipeline_wanted
-            && lctx.sched.size() == 3             // embedding, one layer window, output: one round
+            && one_round
+            && lctx.sched.size() == 3             // embedding, one layer window, output
             && batch_all.token && hparams.causal_attn && !kv_self.recurrent
             && !cparams.embeddings && !embd_pooled) {
         // The embedding does not read the KV cache, but the whole graph is built and it
@@ -18663,8 +18672,9 @@ static int llama_decode_internal(
     if (pipeline_wanted && !pipelined) {
         // say so, or a fallback looks the same as "pipelining gave no speedup"
         LLAMA_LOG_WARN("pipeline: off for this batch of %u tokens, using the normal path "
-            "(rank 0 has %zu sub-graphs, the prototype needs 3: one round, no extra layer window)\n",
-            n_tokens_all, lctx.sched.size());
+            "(the layer windows cover %u of %u layers per round and rank 0 has %zu sub-graphs; "
+            "the prototype needs one round and 3 sub-graphs)\n",
+            n_tokens_all, layer_window_sum, (uint32_t)hparams.n_layer, lctx.sched.size());
     }
 
     // A worker does not assume an order. It takes each message as it comes and uses the
