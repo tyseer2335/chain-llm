@@ -128,7 +128,8 @@ the check never fires.
 This is README task 3, "per-chunk state on the workers". After it, a worker handles
 chunks in whatever order rank 0 chooses.
 
-1. **Chunk table.** Add to `llama_context`:
+1. **Chunk table.** A table local to the `llama_decode_internal` call (as built; it
+   does not need to outlive the call):
 
    ```cpp
    struct chunk_state {
@@ -184,6 +185,21 @@ chunks in whatever order rank 0 chooses.
 
 **Done when:** with rank 0 unchanged, the output hash and timings match `main` on every
 test ring, including the three-round ring.
+
+**Status: built and checked on a laptop.** Same output as before in 63 runs (the five
+test rings, pipelining off and on where it applies, three repetitions, with and without
+the test hook below), and the same number of stage timing records.
+
+- **Test hook.** With `PRIMA_TEST_SCRAMBLE=1` set on a worker, it leaves the KV position
+  wrong and throws its graph away after every message. The output is then only right if
+  each chunk's state is put back from the table. With the restore step removed in a
+  throwaway build, this test gives wrong output, so it does detect the failure.
+- **Kept from today's loop.** A worker still prepares the chunk it expects next while
+  the message is on its way, so times are unchanged when chunks go round one at a time.
+  If a different chunk arrives, it is prepared when its tag is read.
+- **Not done here.** All sub-graphs are still allocated on each build, not only the one
+  for the round. Prefetch still asks for the next sub-graph after every send (step 4
+  above is left for A4 and A5). No cluster or low-memory run yet.
 
 ### A4. Rank 0 loop, flow control and fallback
 
