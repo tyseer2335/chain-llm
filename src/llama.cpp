@@ -18146,32 +18146,53 @@ static void llama_send_tensors(zmq::socket_t & socket, struct llama_ubatch * uba
     }
 }
 
-static void llama_recv_tensors(zmq::socket_t & socket, struct llama_ubatch * ubatch, const bool is_out_embd=false,
-                               std::vector<stage_time> * trace = nullptr,
-                               chunk_tag * tag = nullptr) {
+// One chunk of a batch as a worker keeps it between rounds: its slice of the batch, with
+// its own copies of the small arrays, and its place in the KV cache.
+struct chunk_state {
+    llama_ubatch ubatch;                // points at the arrays below
+    int32_t      n_outputs = 0;
+    bool         has_slot  = false;     // kv_head and kv_n are set
+    uint32_t     kv_head   = 0;         // where the chunk's cells start
+    uint32_t     kv_n      = 0;         // how many cells its graph attends over
+    std::vector<bool>           round_done;
+    std::vector<llama_pos>      pos;
+    std::vector<int32_t>        n_seq_id;
+    std::vector<llama_seq_id *> seq_id;
+    std::vector<int8_t>         output;
+};
+
+// Receive one activation message without copying it anywhere yet.
+static bool llama_recv_tensor_msgs(zmq::socket_t & socket, std::vector<zmq::message_t> & msgs) {
+    msgs.clear();
+    if (!zmq::recv_multipart(socket, std::back_inserter(msgs))) {
+        LLAMA_LOG_INFO("Failed to receive tensor data.\n");
+        return false;
+    }
+    return true;
+}
+
+// Copy the parts of a received message to where they belong. With no ubatch, only the
+// timing records and the tag are read, so the caller can find out which chunk it is for.
+static void llama_unpack_tensors(std::vector<zmq::message_t> & recv_msgs, struct llama_ubatch * ubatch,
+                                 const bool is_out_embd, std::vector<stage_time> * trace, chunk_tag * tag) {
     if (trace) {
         trace->clear();
     }
     if (tag) {
-        *tag = chunk_tag(); // version 0 until one arrives
-    }
-    std::vector<zmq::message_t> recv_msgs;
-    if (!zmq::recv_multipart(socket, std::back_inserter(recv_msgs))) {
-        LLAMA_LOG_INFO("Failed to receive tensor data.\n");
-        return;
+        *tag = chunk_tag(); // version 0 until one is found
     }
 
-    for (size_t i = 0; i < recv_msgs.size(); i += 3) {
+    for (size_t i = 0; i + 2 < recv_msgs.size(); i += 3) {
         std::string key = recv_msgs[i].to_string();
         zmq::message_t &dims_msg = recv_msgs[i + 1];
         zmq::message_t &data_msg = recv_msgs[i + 2];
 
-        if (key == "sub_gf_out") {
+        if (key == "sub_gf_out" && ubatch) {
             int64_t * dims       = static_cast<int64_t *>(dims_msg.data());
             size_t    buf_size   = dims[0] * dims[1] * sizeof(float);
             float   * batch_embd = is_out_embd ? ubatch->out_embd : ubatch->backend_embd;
             std::memcpy(batch_embd, data_msg.data(), buf_size);
-        } else if (key == "inp_pos") {
+        } else if (key == "inp_pos" && ubatch) {
             int64_t * dims  = static_cast<int64_t *>(dims_msg.data());
             size_t buf_size = dims[0] * sizeof(int32_t);
             std::memcpy(ubatch->pos, data_msg.data(), buf_size);
@@ -18187,6 +18208,14 @@ static void llama_recv_tensors(zmq::socket_t & socket, struct llama_ubatch * uba
             }
         }
     }
+}
+
+static void llama_recv_tensors(zmq::socket_t & socket, struct llama_ubatch * ubatch, const bool is_out_embd=false,
+                               std::vector<stage_time> * trace = nullptr,
+                               chunk_tag * tag = nullptr) {
+    std::vector<zmq::message_t> recv_msgs;
+    llama_recv_tensor_msgs(socket, recv_msgs); // on failure the list is empty
+    llama_unpack_tensors(recv_msgs, ubatch, is_out_embd, trace, tag);
 }
 
 static bool is_tensor_loaded(struct ggml_tensor * tensor) {
@@ -18636,6 +18665,244 @@ static int llama_decode_internal(
         LLAMA_LOG_WARN("pipeline: off for this batch of %u tokens, using the normal path "
             "(rank 0 has %zu sub-graphs, the prototype needs 3: one round, no extra layer window)\n",
             n_tokens_all, lctx.sched.size());
+    }
+
+    // A worker does not assume an order. It takes each message as it comes and uses the
+    // tag to pick the chunk (its slice of the batch and its place in the KV cache) and
+    // the round (which of this device's sub-graphs to run). Rank 0 uses the loop below.
+    if (my_rank != 0 && n_world > 1 && hparams.causal_attn && !kv_self.recurrent && lctx.sbatch.n_tokens > 0) {
+        int64_t t_prep_us = ggml_time_us();
+
+        // Test hook: after every message, leave the KV position wrong and throw the graph
+        // away, so the output is only right if each chunk's own state is put back.
+        const bool test_scramble = getenv("PRIMA_TEST_SCRAMBLE") != nullptr;
+
+        // Split the whole batch once. sbatch fills out_ids as it splits, so this must
+        // happen exactly once per call.
+        std::vector<chunk_state> chunks;
+        uint32_t n_tokens_max = 0;
+        while (lctx.sbatch.n_tokens > 0) {
+            chunk_state cs;
+            cs.ubatch = lctx.sbatch.split_simple(n_ubatch);
+            const llama_ubatch & ub = cs.ubatch;
+            if (n_outputs == n_tokens_all) {
+                cs.n_outputs = ub.n_tokens;
+            } else {
+                GGML_ASSERT(ub.output);
+                for (uint32_t i = 0; i < ub.n_tokens; i++) {
+                    cs.n_outputs += (int32_t) (ub.output[i] != 0);
+                }
+            }
+            // these may point into buffers the next split reuses
+            cs.pos.assign(ub.pos, ub.pos + ub.n_tokens);
+            cs.n_seq_id.assign(ub.n_seq_id, ub.n_seq_id + ub.n_seqs);
+            cs.seq_id.assign(ub.seq_id, ub.seq_id + ub.n_seqs);
+            if (ub.output) {
+                cs.output.assign(ub.output, ub.output + ub.n_tokens);
+            }
+            n_tokens_max = std::max(n_tokens_max, ub.n_tokens);
+            chunks.push_back(std::move(cs));
+        }
+
+        const size_t   n_sub    = lctx.sched.size(); // one sub-graph per round
+        const uint32_t n_chunks = (uint32_t)chunks.size();
+        const uint32_t n_layer  = hparams.n_layer;
+
+        // One chunk is on this device at a time, so the chunks share the activation buffers.
+        lctx.sbatch.ubatch_backend_embd.resize(n_embd * n_tokens_max);
+        lctx.sbatch.ubatch_out_embd.resize(n_embd * n_tokens_max);
+        for (auto & cs : chunks) {
+            cs.ubatch.pos          = cs.pos.data();
+            cs.ubatch.n_seq_id     = cs.n_seq_id.data();
+            cs.ubatch.seq_id       = cs.seq_id.data();
+            cs.ubatch.output       = cs.output.empty() ? nullptr : cs.output.data();
+            cs.ubatch.backend_embd = lctx.sbatch.ubatch_backend_embd.data();
+            cs.ubatch.out_embd     = lctx.sbatch.ubatch_out_embd.data();
+            cs.round_done.assign(n_sub, false);
+        }
+
+        uint32_t kv_next = kv_self.head; // where the next chunk seen for the first time goes
+        int32_t  built   = -1;           // chunk the graph is built for, -1 for none
+        std::vector<ggml_cgraph *> gf;
+
+        // Make chunk c the current one: its KV position and a graph built for it.
+        auto prepare = [&](uint32_t c) -> bool {
+            chunk_state & cs = chunks[c];
+            if (!cs.has_slot) {
+                // first time this chunk is seen: give it a place, exactly as the loop
+                // below does. Chunks are first seen in order, so the layout is the same.
+                kv_self.head = kv_next;
+                llama_kv_cache_update(&lctx);
+                if (kv_self.head > kv_self.used + 2 * cs.ubatch.n_tokens) {
+                    kv_self.head = 0;
+                }
+                if (!llama_kv_cache_find_slot(kv_self, cs.ubatch)) {
+                    return false;
+                }
+                const uint32_t pad = llama_kv_cache_get_padding(cparams);
+                kv_self.n = std::min(kv_self.size, std::max(pad, GGML_PAD(llama_kv_cache_cell_max(kv_self), pad)));
+
+                cs.kv_head  = kv_self.head;
+                cs.kv_n     = kv_self.n;
+                cs.has_slot = true;
+                kv_next     = kv_self.head + cs.ubatch.n_tokens;
+                if (kv_next >= kv_self.size) {
+                    kv_next = 0;
+                }
+            } else {
+                kv_self.head = cs.kv_head;
+                kv_self.n    = cs.kv_n;
+            }
+
+            // needs to happen before the graph is built
+            lctx.n_outputs = cs.n_outputs;
+
+            for (size_t i = 0; i < lctx.sched.size(); i++) {
+                ggml_backend_sched_reset(lctx.sched[i]);
+                ggml_backend_sched_set_eval_callback(lctx.sched[i], lctx.cparams.cb_eval, lctx.cparams.cb_eval_user_data);
+            }
+            gf = llama_build_graph(lctx, cs.ubatch, false);
+            GGML_ASSERT(gf.size() == n_sub);
+            for (size_t i = 0; i < n_sub; ++i) {
+                ggml_backend_sched_alloc_graph(lctx.sched[i], gf[i]);
+            }
+            built = (int32_t)c;
+            return true;
+        };
+
+        // the first message is for chunk 0, so get ready for it while it is on its way
+        if (!prepare(0)) {
+            return 1;
+        }
+        int64_t stage_prep_us = ggml_time_us() - t_prep_us;
+
+        std::vector<zmq::message_t> msgs;
+        std::vector<stage_time>     stage_trace;
+
+        for (size_t left = (size_t)n_chunks * n_sub; left > 0; --left) {
+            stage_time st;
+            st.rank    = my_rank;
+            st.post_us = lctx.stage_post_us;
+            lctx.stage_post_us = 0;
+
+            const int64_t t_wait_us = ggml_time_us();
+            chunk_tag tag;
+            llama_recv_tensor_msgs(*lctx.recv_socket, msgs);
+            llama_unpack_tensors(msgs, nullptr, false, nullptr, &tag);
+
+            const uint32_t c = tag.chunk_id;
+            const uint32_t r = tag.round_id;
+            if (tag.version != 1 || c >= n_chunks || r >= n_sub
+                    || tag.n_tokens != chunks[c].ubatch.n_tokens || chunks[c].round_done[r]) {
+                LLAMA_LOG_ERROR("%s: rank %u cannot use a message with tag version %u chunk %u round %u "
+                    "with %u tokens (this batch has %u chunks, this device has %zu rounds)\n",
+                    __func__, my_rank, tag.version, c, r, tag.n_tokens, n_chunks, n_sub);
+                GGML_ABORT("activation message does not match the batch");
+            }
+            chunk_state & cs = chunks[c];
+            cs.round_done[r] = true;
+
+            if (built != (int32_t)c) {
+                t_prep_us = ggml_time_us();
+                if (!prepare(c)) {
+                    return 1;
+                }
+                stage_prep_us += ggml_time_us() - t_prep_us;
+            }
+
+            llama_ubatch & ubatch   = cs.ubatch;
+            const uint32_t n_tokens = ubatch.n_tokens;
+            llama_unpack_tensors(msgs, &ubatch, false, &stage_trace, nullptr);
+            st.wait_us      = ggml_time_us() - t_wait_us;
+            st.recv_wall_us = wall_time_us();
+            st.sub_gf       = r;
+            st.chunk_id     = c;
+            st.n_tokens     = n_tokens;
+            st.prep_us      = stage_prep_us;
+            stage_prep_us   = 0;
+
+            int n_threads = n_tokens == 1 ? cparams.n_threads : cparams.n_threads_batch;
+            ggml_threadpool_t threadpool = n_tokens == 1 ? lctx.threadpool : lctx.threadpool_batch;
+            GGML_ASSERT(n_threads > 0);
+
+            ubatch.activate_input  = false;
+            ubatch.activate_output = false;
+
+            const int64_t t_compute_us = ggml_time_us();
+            llama_set_inputs(lctx, ubatch);
+
+            {   // compute graph
+                timer(llama_graph_compute);
+                llama_graph_compute(lctx, gf[r], lctx.sched[r], n_threads, threadpool);
+            }
+
+            // a worker's sub-graph always ends on a layer
+            struct ggml_tensor * sub_gf_out = ggml_graph_node(gf[r], -1);
+            const char * layer_str = strchr(sub_gf_out->name, '-');
+            GGML_ASSERT(layer_str != nullptr);
+            const bool is_last_l = std::atoi(layer_str + 1) == static_cast<int>(n_layer) - 1;
+
+            // copy device data to cpu memory
+            size_t         buf_size = sub_gf_out->ne[0] * sub_gf_out->ne[1] * sizeof(float);
+            ggml_backend_t backend  = ggml_backend_sched_get_tensor_backend(lctx.sched[r], sub_gf_out);
+            GGML_ASSERT(buf_size <= ggml_nbytes(sub_gf_out));
+            GGML_ASSERT(backend  != nullptr);
+            ggml_backend_tensor_get_async(backend, sub_gf_out, ubatch.backend_embd, 0, buf_size);
+            ggml_backend_sched_synchronize(lctx.sched[r]);
+            st.compute_us = ggml_time_us() - t_compute_us;
+
+            // send the result to the next node, or to the master after the last layer
+            {
+                struct input_tensors tensors = {sub_gf_out, lctx.inp_pos};
+                zmq::socket_t * s = is_last_l ? lctx.master_socket : lctx.send_socket;
+
+                // a worker adds to the record list it received
+                if (!stage_trace.empty()) {
+                    st.send_wall_us = wall_time_us();
+                    stage_trace.push_back(st);
+                }
+                llama_send_tensors(*s, &ubatch, &tensors, &stage_trace, &tag);
+                stage_trace.clear();
+            }
+
+            // overlap memory scheduling with other nodes' communication and computing
+            if (cparams.prefetch) {
+                timer(manage_graph_tensors);
+                const int64_t t_post_us = ggml_time_us();
+                manage_graph_tensors(gf[(r + 1) % n_sub], POSIX_MADV_WILLNEED, cparams.force);
+                lctx.stage_post_us += ggml_time_us() - t_post_us;
+            }
+
+            if (test_scramble) {
+                kv_self.head = kv_self.size > n_tokens_max ? kv_self.size - n_tokens_max : 0;
+                kv_self.n    = llama_kv_cache_get_padding(cparams);
+                built        = -1;
+            }
+
+            // Get ready for the message that comes next when chunks go round one at a
+            // time: this chunk's next round, or else the next new chunk. If a different
+            // one arrives, it is prepared when its tag is read.
+            if (left > 1) {
+                int32_t expect = -1;
+                if (r + 1 < n_sub) {
+                    expect = (int32_t)c;
+                } else if (c + 1 < n_chunks && !chunks[c + 1].has_slot) {
+                    expect = (int32_t)c + 1;
+                }
+                if (expect >= 0 && expect != built) {
+                    t_prep_us = ggml_time_us();
+                    if (!prepare((uint32_t)expect)) {
+                        return 1;
+                    }
+                    stage_prep_us += ggml_time_us() - t_prep_us;
+                }
+            }
+        }
+
+        // leave the cache as it is after the last chunk in batch order
+        kv_self.head   = kv_next;
+        kv_self.n      = chunks.back().kv_n;
+        lctx.n_outputs = chunks.back().n_outputs;
     }
 
     while (lctx.sbatch.n_tokens > 0) { // handle multiple batches

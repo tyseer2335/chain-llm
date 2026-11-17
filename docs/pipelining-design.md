@@ -137,6 +137,20 @@ buffer, which would destroy a chunk that still has rounds left. Each in-flight c
 needs its own: token slice, KV cache slot, activation buffer, and graph (or the graph is
 rebuilt per chunk and round). **This is the hardest engineering piece.**
 
+**Seen in a run.** With the prototype's one-round check removed in a throwaway build,
+rank 0 sent every chunk ahead on a two-round ring (three devices, `LAYER_WINDOW=2,3,3`,
+Llama-3.2-1B, 834 tokens in four chunks):
+
+| Run | Generated text |
+|---|---|
+| One chunk at a time | `The laptop runs a series of tasks, including passing phone calls, ...` |
+| Send ahead, tag check on | none: rank 1 stops with "activation message out of order" |
+| Send ahead, tag check off | `. (o.  }" (  }"  }"  }"  }" (  (` |
+
+Without per-chunk state the output is wrong and nothing reports an error. With the
+worker side of this section built (step A3 of the implementation plan), the workers
+handle the same mixed order, and rank 0 is the only device that stops.
+
 ### 4. Flow control
 
 A queued chunk of 512 tokens at hidden size 8192 is about 16 MB. Rank 0 caps the number
