@@ -203,59 +203,151 @@ the test hook below), and the same number of stage timing records.
 
 ### A4. Rank 0 loop, flow control and fallback
 
-*About three days. This replaces the prototype and is where the speedup for multi-round
-rings appears.*
+*About three and a half days, in three parts. This replaces the prototype and is where
+the speedup for multi-round rings appears. Revised after A3 was built.*
 
-1. **Rank 0 uses the chunk table too**, with one addition: a buffer per chunk for the
-   activations it holds between rounds (`n_tokens * n_embd` floats). For a 4096-token
-   prompt at hidden size 4096 that is 67 MB in total.
+**The idea.** Rank 0 gets one loop driven by messages, like the workers' loop from A3.
+What differs between "pipelining off" and "pipelining on" is only the rule for when rank
+0 may send. So there is one loop to test, and the fallback is the same code with the
+stricter rule.
 
-2. **Find every chunk's KV slot before sending anything**, in chunk order. The cache
-   layout is the same as today. A full cache now fails before the ring has been given
-   any work, instead of part-way through the prompt.
+#### A4.0 Fix the prototype's one-round check (done)
 
-3. **The loop**, when pipelining is on:
+A bug found on `main` while revising this plan, fixed in the same PR as this revision. The prototype decides "one round" from the number of rank 0's
+sub-graphs (`lctx.sched.size() == 3`). That is wrong when rank 0 has layers in only one
+round but the model's last layers are on a worker in a second round. On three devices
+with `LAYER_WINDOW=2,6,2` and 16 layers, `PRIMA_PIPELINE=1` sends ahead and then stops
+with "activation message out of order" (before A2 it would have given wrong output).
+
+The right test is on the layer windows: the ring has one round exactly when the windows
+of all devices add up to at least the number of layers. With that test the ring above
+falls back, as it should. A4.2 removes this check altogether.
+
+#### A4.1 Rank 0 on the message-driven loop, same order as today (a day and a half)
+
+No change in output or timing. This is the step that moves rank 0 off the old loop.
+
+1. **Chunk table on rank 0.** The same table the workers have, plus per chunk:
+   - `out_offset`: where its logits go in the output buffer (the sum of the outputs of
+     the chunks before it). Today this is a running count, which only works when chunks
+     finish in order.
+   - a buffer for the activations rank 0 holds between rounds (`n_tokens * n_embd`
+     floats; 67 MB in total for a 4096-token prompt at hidden size 4096).
+   - which round it is in, and whether it is finished.
+
+2. **Find every chunk's KV slot first, in chunk order**, with the same steps as today
+   (`llama_kv_cache_update`, the "start from 0" check, `llama_kv_cache_find_slot`,
+   `kv_self.n`). The cache layout is the same as today. A full cache now fails before
+   the ring has been given any work. The embedding graph for a chunk is then built with
+   that chunk's own KV position, so the prototype's stand-in KV state is not needed.
+
+3. **The loop.**
 
    ```
-   for round r in 0 .. n_rounds - 1:
-       sent = 0;  back = 0
-       while back < n_chunks:
-           if sent < n_chunks and sent - back < depth:
-               send chunk `sent` for round r
-                   (r == 0: compute the embedding first; else: from its buffer)
-               sent += 1
-           else:
-               receive a message; its tag must be (chunk `back`, round r)
-               top up: send more chunks while sent - back - 1 < depth
-               restore chunk `back`'s KV position, build the graph
-               if rank 0 has layers in round r: run them
-               if that was the model's last layer (or the worker sent the final output):
-                   run the output head and copy out the logits, as today
-               else:
-                   store the result in the chunk's buffer for round r + 1
-               back += 1
+   while some chunk is not finished:
+       while the send rule allows a send of (chunk c, round r):
+           r == 0: restore c's KV position, build, compute the embedding
+           r  > 0: take the activations from c's buffer
+           send with tag (c, r);  in_flight += 1
+       receive a message (with the timeout below), read its tag (c, r);  in_flight -= 1
+       check the tag (see point 5)
+       restore c's KV position; build the graph unless it is already built for c
+       if r < number of rounds rank 0 has layers in:
+           run rank 0's sub-graph for round r
+           if that was the model's last layer: run the output head, copy the logits
+               to c's out_offset, mark c finished
+           else: keep the result in c's buffer; (c, r + 1) is now ready to send
+       else:
+           the message is the final activations from a worker: unpack it as the
+           output embedding, run the output head, copy the logits, mark c finished
    ```
 
-   Sending comes before receiving, so the ring is filled before rank 0 starts on its own
-   layers. The "top up" line keeps the ring fed while rank 0 is busy computing.
+4. **Send rule for today's order** (used in A4.1, and later as the fallback): at most
+   one message in the ring; send `(c, r + 1)` as soon as `(c, r)` is back and computed;
+   start chunk `c + 1` only when chunk `c` is finished. This must reproduce `main`
+   exactly.
 
-4. **Flow control.** `depth` is the most chunks that may be out in the ring at once. It
-   bounds the memory a slow device can queue (a 512-token chunk at hidden size 4096 is
-   8 MB). Read it from `PRIMA_PIPELINE_DEPTH`; default 8. It does not slow anything down
-   as long as it is at least the number of devices.
+5. **Checking tags on rank 0.** Rank 0 can receive from two devices: the last rank, and
+   a middle worker that holds the model's last layer and sends on `master_socket`
+   (`2,6,2`). Each sender delivers in order, but the two are not ordered against each
+   other. So rank 0 must not expect "the next chunk". It accepts any message whose tag
+   is a round that chunk was actually sent for and has not come back from, and aborts
+   otherwise. Within one round, chunks must still arrive in increasing order; check that
+   too.
 
-5. **Fallback.** Pipelining is used only when all of these hold; otherwise rank 0 sends
-   in today's order, which workers still handle because they follow the tag:
+6. **Prepare while waiting.** As in A3, when rank 0 is about to wait it restores and
+   builds for the message it expects first (the oldest one in flight). If a different
+   one arrives, it rebuilds. Without this, each chunk pays the build time (about 10 ms)
+   after it arrives instead of while it is on its way.
+
+7. **Copying out logits.** The copy is asynchronous today and the next step used to be
+   the same chunk's bookkeeping. Now the next step may reset the schedulers for another
+   chunk, so synchronize after the copy.
+
+8. **Timeout.** Rank 0 waits forever today if a worker stops. Poll with a timeout
+   before each receive and abort with a message that names the chunk and round it was
+   waiting for. `PRIMA_RECV_TIMEOUT` in seconds, default 1800, 0 to wait forever. The
+   default is long because a low-memory device can take minutes on one chunk.
+
+9. **Scope.** As for workers in A3, the new loop is used for the simple split with
+   causal attention. The old loop stays for recurrent models, non-causal attention and
+   embedding output, on every rank.
+
+**To check before coding:** what happens when rank 0 has no layers
+(`n_layer_window[0] == 0`) on a ring with more than one round. The loop above assumes
+every non-final round ends at rank 0. If that case chains differently, it falls back to
+the old loop.
+
+**Done when:** with the today's-order rule, output and timings match `main` on every
+test ring, pipelining off and on (the prototype still handles one-round rings in this
+step), and with the scramble hook on rank 0 as well as on the workers.
+
+#### A4.2 Send ahead, flow control, fallback (two days)
+
+1. **Send rule for pipelining.** A message `(c, r)` may be sent when all of these hold:
+   - it is ready (`r == 0`, or rank 0 has finished round `r - 1` for chunk `c`);
+   - fewer than `depth` messages are in the ring;
+   - every chunk's message for round `r - 1` has already been sent;
+   - chunk `c - 1`'s message for round `r` has already been sent.
+
+   The last two keep decision 3: every worker sees all of round `r - 1` before any of
+   round `r`, and chunks in order within a round. Unlike the first version of this plan,
+   rank 0 does not wait for a whole round to come back before starting the next one. It
+   sends chunk 0 for round `r + 1` as soon as it is ready and the rule allows, so the
+   ring does not run empty between rounds.
+
+2. **Flow control.** `depth` is the most messages that may be out in the ring at once.
+   It bounds the memory a slow device can queue (a 512-token chunk at hidden size 4096
+   is 8 MB). Read it from `PRIMA_PIPELINE_DEPTH`; default 8. It does not slow anything
+   down as long as it is at least the number of devices.
+
+3. **Fallback.** The pipelining rule is used only when all of these hold; otherwise rank
+   0 uses the today's-order rule from A4.1:
    - `PRIMA_PIPELINE=1`, more than one device, more than one chunk;
    - token input, one sequence (not server mode with several);
-   - causal attention, not a recurrent model, no embedding output.
+   - the conditions of A4.1 point 9.
 
    Keep the two log lines from the prototype (`pipeline: on ...` and
-   `pipeline: off ...`), with the reason and the number of rounds. Add a line for the
-   case that is silent today: pipelining asked for but the ring has one device.
+   `pipeline: off ...`), with the reason, the number of rounds and the depth. Add a line
+   for the case that is silent today: pipelining asked for but the ring has one device.
 
-6. **Remove the prototype code**: the send-ahead block with the stand-in KV state, and
-   the `pipelined && i == 0` skip.
+4. **Remove the prototype code**: the send-ahead block with the stand-in KV state, the
+   `pipelined && i == 0` skip, and the one-round check from A4.0.
+
+5. **Stage timing.** Each record already carries its decode, chunk, rank and sub-graph,
+   and rank 0 logs a chunk's records when it comes back. With several chunks in flight
+   the lines of different chunks are interleaved in the log, and `wait_us` on any device
+   now includes time a message spent queued behind others. Tell Track B before merging:
+   the summary must group by the `chunk` field, not by line position.
+
+**Tests for A4.2**, on top of the test rings below:
+- `2,6,2` with pipelining on (it falls back until A4.2, see A4.0).
+- Depth 1, 2 and 8 on a multi-round ring, and a prompt with more chunks than the depth
+  (chunk size 64 gives 14 chunks for the laptop prompt).
+- A one-chunk prompt, and generation after the prompt.
+- The scramble hook on every rank.
+- Several runs of each, because the unmodified system already differs about once in 12
+  runs on one ring.
 
 **Done when:**
 - Output matches the unpipelined run on every test ring, at the rate Track B's
