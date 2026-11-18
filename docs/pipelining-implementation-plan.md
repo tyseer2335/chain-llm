@@ -381,7 +381,7 @@ step), and with the scramble hook on rank 0 as well as on the workers.
   model predicts from its stage timings.
 - With `PRIMA_PIPELINE` unset, output and timings match `main`.
 
-**Status: built and checked on a laptop. Not yet run on a cluster.**
+**Status: built, checked on a laptop, and run on a dev cluster of four machines.**
 
 - **What was built.** Rank 0 sends ahead on any ring with the send rule above and
   `PRIMA_PIPELINE_DEPTH`. Sends that have to wait keep their activations and their shape
@@ -420,9 +420,25 @@ step), and with the scramble hook on rank 0 as well as on the workers.
   The three multi-round rings fell back before this step.
 - **Timeout** checked with pipelining on: with a worker stopped mid-prompt, rank 0
   aborts and reports how many messages were in the ring.
-- **Not done.** No cluster run, so the done-when points about `hetero-4` and the cost
-  model are open. Prefetch still asks for the next round's layers after every chunk
-  (A5). GPU is untested.
+- **Dev cluster** (`hetero-4`, four separate machines, Llama-3.1-8B Q4_K_M, 32 layers,
+  an 833-token prompt in two chunks of up to 512, 18 generated tokens):
+
+  | Layer split | Rounds | Off, s | On, s | Speedup |
+  |---|---|---|---|---|
+  | `12,12,6,2` | 1 | 213.8, 199.8 | 136.8, 156.5 | 1.41 |
+  | `6,6,3,1` | 2 | 206.2, 213.0 | 140.5, 146.6 | 1.46 |
+
+  All eight runs gave the same generated text. Each device's own compute time is the
+  same with pipelining off and on (two-round split: rank 0 74.3 s and 75.8 s, rank 1
+  64.6 s and 64.8 s, rank 2 42.2 s and 42.0 s, rank 3 22.5 s and 22.4 s); what changes is
+  how long devices wait. Generation speed is unchanged (450 to 478 ms per token). The
+  one-round result matches the prototype (235 s to 163 s, 1.44 times). The two-round
+  split fell back before this step.
+- **Limits of the cluster run.** Dev only, two runs per case, two chunks, hand-set
+  layer splits, CPU only. Numbers for the report still have to come from prod. The
+  comparison with the cost model's prediction has not been done.
+- **Not done.** Prefetch still asks for the next round's layers after every chunk (A5),
+  and the `lowmem` profile has not been run. GPU is untested.
 
 ### A5. Low-memory rings
 
