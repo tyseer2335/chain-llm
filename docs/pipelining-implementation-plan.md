@@ -309,9 +309,8 @@ step), and with the scramble hook on rank 0 as well as on the workers.
   logits buffer, and rank 0 handles each returning message by its tag. It prepares for
   the oldest message in the ring while waiting. `PRIMA_RECV_TIMEOUT` works: with a
   worker stopped mid-prompt, rank 0 aborts and names the chunk and round it waited for.
-- **Sends are not deferred yet.** Rank 0 still sends a chunk's next round straight after
-  computing it, with one message in the ring at a time (or the prototype's pre-sent
-  chunks on a one-round ring). A4.2 adds the send rule and the sends that wait.
+- **Sends were not deferred in this step.** Rank 0 still sent a chunk's next round
+  straight after computing it. A4.2 added the send rule and the sends that wait.
 - **Rank 0 without layers, or with fewer than three sub-graphs, keeps the old loop.**
   That settles the "to check before coding" point above by falling back.
 - **Results.** Same generated text and the same sequence of stage timing records as the
@@ -381,6 +380,49 @@ step), and with the scramble hook on rank 0 as well as on the workers.
 - A multi-round ring is faster than unpipelined, and within about 20% of what the cost
   model predicts from its stage timings.
 - With `PRIMA_PIPELINE` unset, output and timings match `main`.
+
+**Status: built and checked on a laptop. Not yet run on a cluster.**
+
+- **What was built.** Rank 0 sends ahead on any ring with the send rule above and
+  `PRIMA_PIPELINE_DEPTH`. Sends that have to wait keep their activations and their shape
+  in the chunk table. The prototype and its one-round check are gone. A worker now
+  guesses the next message in round order as well, so it still prepares while waiting.
+- **Fallback.** With a multi-chunk prompt and `PRIMA_PIPELINE=1`, rank 0 prints either
+  `pipeline: on, N tokens in chunks of up to M, R rounds, depth D` or
+  `pipeline: off ... (reason)`. Reasons: one device, a model or layer split that uses the
+  old loop, embedding input, more than one sequence or positions that do not go up. In
+  the normal order a chunk gets its KV slot when it starts, as before; slots are taken up
+  front only when pipelining.
+- **Stage timing.** Records are now printed sorted by decode and chunk, so each chunk's
+  records are together and in ring order, exactly as without pipelining. The summary
+  tool reads a pipelined log without changes. What it calls link time now includes the
+  time a message waited in a busy device's queue, and the parts add up to more than the
+  prompt time because devices overlap. Track B should relabel or split that.
+- **Output.** Laptop, Llama-3.2-1B, 834 tokens. Rings `8,8`, `5,5,6`, `2,3,3`, `2,2,2`
+  and `2,6,2`; chunks of 256 (4 chunks) and of 64 (14 chunks); depth 1, 2, 3, 4 and 8;
+  with and without the scramble hook on every rank; a one-chunk prompt. Pipelining on
+  gave the same text as off in 82 of 83 runs; off gave the same text in 54 of 54.
+- **The one different run** was `5,5,6`, 14 chunks, depth 8: a sensible sentence, not
+  garbage. The same setup then gave the normal text 12 times out of 12. This is the same
+  ring and the same kind of deviation seen before with the old code, at a rate too low
+  to compare from this many runs. The cause is still unknown.
+- **Speed on the laptop** (mean of 4 runs, chunks of 256; all devices are the same
+  machine, so this shows direction only):
+
+  | Ring | Rounds | Off, ms | On, ms | Speedup |
+  |---|---|---|---|---|
+  | `8,8` | 1 | 3585 | 3019 | 1.19 |
+  | `5,5,6` | 1 | 3476 | 2791 | 1.25 |
+  | `2,3,3` | 2 | 3640 | 2663 | 1.37 |
+  | `2,2,2` | 3 | 3684 | 2630 | 1.40 |
+  | `2,6,2` | 2 | 3532 | 3074 | 1.15 |
+
+  The three multi-round rings fell back before this step.
+- **Timeout** checked with pipelining on: with a worker stopped mid-prompt, rank 0
+  aborts and reports how many messages were in the ring.
+- **Not done.** No cluster run, so the done-when points about `hetero-4` and the cost
+  model are open. Prefetch still asks for the next round's layers after every chunk
+  (A5). GPU is untested.
 
 ### A5. Low-memory rings
 
