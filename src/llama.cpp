@@ -168,22 +168,33 @@ static bool stage_timing_enabled() {
     return enabled;
 }
 
-// Pipelined prompt processing (prototype), turned on with PRIMA_PIPELINE=1 on rank 0 only.
+// Pipelined prompt processing, turned on with PRIMA_PIPELINE=1 on rank 0 only.
 //
 // Normally rank 0 sends one chunk of the prompt into the ring and waits for it to come
 // back before it sends the next, so only one device works at a time. With this on, rank 0
-// sends every chunk first and only then starts to receive them, so the devices work on
-// different chunks at the same time. The other devices need no change: each one already
-// handles what it receives in order, and that order is all the KV cache needs.
+// sends chunks ahead, round by round, so the devices work on different chunks at the
+// same time. Every message carries a tag (chunk and round), and every device keeps each
+// chunk's place in its KV cache, so the order of arrival does not matter.
 //
-// It applies when a prompt has more than one chunk and each device runs its layers once
-// per chunk (one round). Anything else takes the normal path.
+// PRIMA_PIPELINE_DEPTH (default 8) is the most messages that may be in the ring at once.
+// A prompt of one chunk, a ring of one device, and the cases the tag-driven loop does
+// not cover take the normal path.
 static bool pipeline_enabled() {
     static const bool enabled = [] {
         const char * v = getenv("PRIMA_PIPELINE");
         return v != nullptr && atoi(v) != 0;
     }();
     return enabled;
+}
+
+// The most messages rank 0 lets into the ring at once when pipelining
+static int pipeline_depth() {
+    static const int depth = [] {
+        const char * v = getenv("PRIMA_PIPELINE_DEPTH");
+        const int    d = v != nullptr ? atoi(v) : 8;
+        return d > 0 ? d : 1;
+    }();
+    return depth;
 }
 
 // Wall clock, comparable across devices as far as their clocks are in sync
@@ -18162,6 +18173,9 @@ struct chunk_state {
     int32_t in_ring    = -1;            // round of its message now in the ring, -1 for none
     bool    finished   = false;
     std::vector<float> act;             // its activations, kept between rounds
+    int32_t    ready_round = -1;        // round of a message that is ready to send, -1 for none
+    int64_t    out_ne[GGML_MAX_DIMS] = {0, 0, 0, 0}; // shape of the activations to send
+    stage_time pending_st;              // timing record that goes out with that message
 
     std::vector<llama_pos>      pos;
     std::vector<int32_t>        n_seq_id;
@@ -18558,133 +18572,6 @@ static int llama_decode_internal(
         return -2;
     };
 
-    // Pipelined prompt processing: embed every chunk and send it into the ring now.
-    // The loop below then skips that step and picks the chunks up as they come back.
-    bool pipelined = false;
-    // asked for, and there is more than one chunk to overlap
-    const bool pipeline_wanted = my_rank == 0 && n_world > 1 && pipeline_enabled() && n_tokens_all > n_ubatch;
-    // One round means every layer is covered by one pass over the devices. Rank 0's
-    // sub-graph count alone does not show this: rank 0 can have layers in one round only
-    // while a worker holds the model's last layers in a second round.
-    uint32_t layer_window_sum = 0;
-    for (uint32_t r = 0; r < n_world; ++r) {
-        layer_window_sum += cparams.n_layer_window[r];
-    }
-    const bool one_round = layer_window_sum >= hparams.n_layer;
-    if (pipeline_wanted
-            && one_round
-            && lctx.sched.size() == 3             // embedding, one layer window, output
-            && batch_all.token && hparams.causal_attn && !kv_self.recurrent
-            && !cparams.embeddings && !embd_pooled) {
-        // The embedding does not read the KV cache, but the whole graph is built and it
-        // needs a valid place in the cache. Use a stand-in and put the real state back
-        // after, so the loop below sees the cache exactly as it would without pipelining.
-        const uint32_t kv_head_saved = kv_self.head;
-        const uint32_t kv_n_saved    = kv_self.n;
-        const uint32_t kv_pad        = llama_kv_cache_get_padding(cparams);
-        kv_self.head = 0;
-        kv_self.n    = std::min(kv_self.size, std::max(kv_pad, GGML_PAD(llama_kv_cache_cell_max(kv_self), kv_pad)));
-
-        pipelined = true;
-        uint32_t n_sent = 0;
-        while (lctx.sbatch.n_tokens > 0) {
-            const int64_t t_chunk_start_us = ggml_time_us();
-
-            llama_ubatch   ubatch   = lctx.sbatch.split_simple(n_ubatch);
-            const uint32_t n_tokens = ubatch.n_tokens;
-
-            int32_t n_outputs_new = 0;
-            if (n_outputs == n_tokens_all) {
-                n_outputs_new = n_tokens;
-            } else {
-                GGML_ASSERT(ubatch.output);
-                for (uint32_t i = 0; i < n_tokens; i++) {
-                    n_outputs_new += (int32_t) (ubatch.output[i] != 0);
-                }
-            }
-            lctx.n_outputs = n_outputs_new;
-
-            int n_threads = n_tokens == 1 ? cparams.n_threads : cparams.n_threads_batch;
-            ggml_threadpool_t threadpool = n_tokens == 1 ? lctx.threadpool : lctx.threadpool_batch;
-
-            for (size_t i = 0; i < lctx.sched.size(); i++) {
-                ggml_backend_sched_reset(lctx.sched[i]);
-                ggml_backend_sched_set_eval_callback(lctx.sched[i], lctx.cparams.cb_eval, lctx.cparams.cb_eval_user_data);
-            }
-
-            std::vector<ggml_cgraph *> gf = llama_build_graph(lctx, ubatch, false);
-            struct ggml_tensor * inp_embd = ggml_graph_node(gf[0], -1);
-            if (gf.size() != 3 || strcmp(inp_embd->name, "inp_embd") != 0) {
-                // not the layout this prototype handles. This is the same for every chunk,
-                // so it can only happen before anything was sent.
-                GGML_ASSERT(n_sent == 0);
-                pipelined = false;
-                break;
-            }
-            for (size_t i = 0; i < gf.size(); ++i) {
-                ggml_backend_sched_alloc_graph(lctx.sched[i], gf[i]);
-            }
-
-            stage_time st;
-            st.rank     = my_rank;
-            st.sub_gf   = 0;
-            st.chunk_id = n_sent;
-            st.n_tokens = n_tokens;
-            st.prep_us  = ggml_time_us() - t_chunk_start_us;
-
-            chunk_tag tag;
-            tag.version  = 1;
-            tag.chunk_id = n_sent;
-            tag.round_id = 0;
-            tag.n_tokens = n_tokens;
-            tag.pos_0    = ubatch.pos[0];
-            tag.flags    = lctx.sbatch.n_tokens == 0 ? CHUNK_TAG_LAST : 0;
-
-            ubatch.activate_input  = true;
-            ubatch.activate_output = false;
-
-            const int64_t t_compute_us = ggml_time_us();
-            llama_set_inputs(lctx, ubatch);
-            llama_graph_compute(lctx, gf[0], lctx.sched[0], n_threads, threadpool);
-
-            const size_t   buf_size = inp_embd->ne[0] * inp_embd->ne[1] * sizeof(float);
-            ggml_backend_t backend  = ggml_backend_sched_get_tensor_backend(lctx.sched[0], inp_embd);
-            GGML_ASSERT(buf_size <= ggml_nbytes(inp_embd));
-            GGML_ASSERT(backend  != nullptr);
-            ggml_backend_tensor_get_async(backend, inp_embd, ubatch.backend_embd, 0, buf_size);
-            ggml_backend_sched_synchronize(lctx.sched[0]);
-            st.compute_us = ggml_time_us() - t_compute_us;
-
-            std::vector<stage_time> stage_trace;
-            if (stage_timing) {
-                st.send_wall_us = wall_time_us();
-                stage_trace.push_back(st);
-            }
-            struct input_tensors tensors = {inp_embd, lctx.inp_pos};
-            llama_send_tensors(*lctx.send_socket, &ubatch, &tensors, &stage_trace, &tag);
-            n_sent++;
-        }
-
-        // put the cache and the batch back, so the loop below starts from the first chunk
-        kv_self.head = kv_head_saved;
-        kv_self.n    = kv_n_saved;
-        lctx.sbatch.from_batch(batch_all, n_embd,
-            /* simple_split */ !kv_self.recurrent,
-            /* logits_all   */ n_outputs == n_tokens_all);
-
-        if (pipelined) {
-            LLAMA_LOG_INFO("pipeline: on, sent %u chunks (%u tokens, up to %u each) before waiting\n",
-                n_sent, n_tokens_all, n_ubatch);
-        }
-    }
-    if (pipeline_wanted && !pipelined) {
-        // say so, or a fallback looks the same as "pipelining gave no speedup"
-        LLAMA_LOG_WARN("pipeline: off for this batch of %u tokens, using the normal path "
-            "(the layer windows cover %u of %u layers per round and rank 0 has %zu sub-graphs; "
-            "the prototype needs one round and 3 sub-graphs)\n",
-            n_tokens_all, layer_window_sum, (uint32_t)hparams.n_layer, lctx.sched.size());
-    }
-
     // Split the whole batch into its chunks in one pass. sbatch fills out_ids as it
     // splits, so this must happen exactly once per call. Each chunk gets its own copies
     // of the small arrays, because the next split may reuse the buffers they are in.
@@ -18811,6 +18698,8 @@ static int llama_decode_internal(
 
         std::vector<zmq::message_t> msgs;
         std::vector<stage_time>     stage_trace;
+        int32_t prev_c = -1; // chunk and round of the message before this one
+        int32_t prev_r = -1;
 
         for (size_t left = (size_t)n_chunks * n_sub; left > 0; --left) {
             stage_time st;
@@ -18915,13 +18804,21 @@ static int llama_decode_internal(
             // Get ready for the message that comes next when chunks go round one at a
             // time: this chunk's next round, or else the next new chunk. If a different
             // one arrives, it is prepared when its tag is read.
+            // When rank 0 sends ahead, messages come round by round: after chunk c comes
+            // chunk c + 1 of the same round. Two in a row like that show which order it is.
             if (left > 1) {
                 int32_t expect = -1;
-                if (r + 1 < n_sub) {
+                const bool round_order = n_chunks > 1 && prev_r == (int32_t)r
+                        && prev_c == (int32_t)((c + n_chunks - 1) % n_chunks);
+                if (round_order) {
+                    expect = (int32_t)((c + 1) % n_chunks);
+                } else if (r + 1 < n_sub) {
                     expect = (int32_t)c;
                 } else if (c + 1 < n_chunks && !chunks[c + 1].has_slot) {
                     expect = (int32_t)c + 1;
                 }
+                prev_c = (int32_t)c;
+                prev_r = (int32_t)r;
                 if (expect >= 0 && expect != built) {
                     t_prep_us = ggml_time_us();
                     if (!prepare((uint32_t)expect)) {
@@ -18939,16 +18836,66 @@ static int llama_decode_internal(
     }
 
     // Rank 0 works the same way: it keeps a table of chunks and handles each returning
-    // message by its tag. In this version it still sends in the old order, one message
-    // in the ring at a time, unless the prototype above has already sent every chunk.
-    // Sub-graph 0 is the embedding, sub-graph r + 1 is rank 0's layers for round r, and
-    // the last sub-graph is the output head.
-    if (my_rank == 0 && n_world > 1 && hparams.causal_attn && !kv_self.recurrent
+    // message by its tag. Sub-graph 0 is the embedding, sub-graph r + 1 is rank 0's layers
+    // for round r, and the last sub-graph is the output head.
+    //
+    // One loop serves both orders; only the rule for when a message may be sent differs.
+    // - Normal order: one message in the ring at a time, a chunk finishes all its rounds
+    //   before the next chunk starts.
+    // - Pipelined: up to `depth` messages in the ring, sent round by round and in chunk
+    //   order within a round, so every device sees all of one round before the next.
+    const bool rank0_by_tag = my_rank == 0 && n_world > 1 && hparams.causal_attn && !kv_self.recurrent
             && !cparams.embeddings && !embd_pooled
-            && cparams.n_layer_window[0] > 0 && lctx.sched.size() >= 3 && lctx.sbatch.n_tokens > 0) {
-        int64_t t_prep_us = ggml_time_us();
+            && cparams.n_layer_window[0] > 0 && lctx.sched.size() >= 3 && lctx.sbatch.n_tokens > 0;
 
-        const bool test_scramble = getenv("PRIMA_TEST_SCRAMBLE") != nullptr;
+    // Sending ahead gives every chunk its KV cells before the chunks before it are
+    // computed. That is only the same as the normal order when a later token can never
+    // be visible to an earlier one: one sequence, positions going up.
+    bool pipe = false;
+    if (my_rank == 0 && pipeline_enabled() && n_tokens_all > n_ubatch) {
+        bool one_seq_in_order = batch_all.pos != nullptr || batch_all.all_pos_1 > 0;
+        for (uint32_t i = 0; i < n_tokens_all && one_seq_in_order; ++i) {
+            if (batch_all.n_seq_id && batch_all.n_seq_id[i] != 1) {
+                one_seq_in_order = false;
+            } else if (batch_all.seq_id && batch_all.seq_id[i][0] != batch_all.seq_id[0][0]) {
+                one_seq_in_order = false;
+            } else if (batch_all.pos && i > 0 && batch_all.pos[i] <= batch_all.pos[i - 1]) {
+                one_seq_in_order = false;
+            }
+        }
+
+        uint32_t layer_window_sum = 0;
+        for (uint32_t r = 0; r < n_world; ++r) {
+            layer_window_sum += cparams.n_layer_window[r];
+        }
+        const char * why_not = nullptr;
+        if (n_world == 1) {
+            why_not = "the ring has one device";
+        } else if (!rank0_by_tag) {
+            why_not = "this model, mode or layer split uses the old loop";
+        } else if (!batch_all.token) {
+            why_not = "the input is embeddings, not tokens";
+        } else if (!one_seq_in_order) {
+            why_not = "the batch has more than one sequence, or positions that do not go up";
+        }
+        pipe = why_not == nullptr;
+        // say which it is, or a fallback looks the same as "pipelining gave no speedup"
+        if (pipe) {
+            LLAMA_LOG_INFO("pipeline: on, %u tokens in chunks of up to %u, %u rounds, depth %d\n",
+                n_tokens_all, n_ubatch,
+                layer_window_sum > 0 ? ((uint32_t)hparams.n_layer + layer_window_sum - 1) / layer_window_sum : 0,
+                pipeline_depth());
+        } else {
+            LLAMA_LOG_WARN("pipeline: off for this batch of %u tokens, using the normal order (%s)\n",
+                n_tokens_all, why_not);
+        }
+    }
+
+    if (rank0_by_tag) {
+        const int64_t t_start_us = ggml_time_us();
+
+        const bool   test_scramble = getenv("PRIMA_TEST_SCRAMBLE") != nullptr;
+        const size_t depth         = (size_t)pipeline_depth();
 
         // how long to wait for a message before giving up, so a stopped device shows as
         // an error and not as a hang
@@ -18980,23 +18927,31 @@ static int llama_decode_internal(
             cs.ubatch.out_embd     = lctx.sbatch.ubatch_out_embd.data();
             cs.out_offset          = out_offset;
             out_offset            += cs.n_outputs;
+            cs.ready_round         = 0; // the embedding is computed when it is sent
         }
 
-        // Give every chunk its place in the KV cache now, in order. The layout is the
-        // same as before, and a full cache fails before the ring has any work.
+        // Pipelined: give every chunk its place in the KV cache now, in order. The
+        // layout is the same as in the normal order, and a full cache fails before the
+        // ring has any work. Normal order: a chunk gets its place when it starts.
         uint32_t kv_next = kv_self.head;
-        for (auto & cs : chunks) {
-            if (!take_slot(cs, kv_next)) {
-                return 1;
+        if (pipe) {
+            for (auto & cs : chunks) {
+                if (!take_slot(cs, kv_next)) {
+                    return 1;
+                }
             }
         }
 
         int32_t built = -1; // chunk the graph is built for, -1 for none
         std::vector<ggml_cgraph *> gf;
         struct ggml_tensor * res = nullptr;
+        int64_t stage_prep_us = 0;
 
+        // Make chunk c the current one: its KV position and a graph built for it.
         auto prepare = [&](uint32_t c) {
+            const int64_t t_us = ggml_time_us();
             chunk_state & cs = chunks[c];
+            GGML_ASSERT(cs.has_slot);
             kv_self.head   = cs.kv_head;
             kv_self.n      = cs.kv_n;
             lctx.n_outputs = cs.n_outputs; // needs to happen before the graph is built
@@ -19013,21 +18968,14 @@ static int llama_decode_internal(
             // the output is always the last tensor in the graph
             res   = cs.n_outputs > 0 ? ggml_graph_node(gf.back(), -1) : nullptr;
             built = (int32_t)c;
+            stage_prep_us += ggml_time_us() - t_us;
         };
 
-        int64_t  stage_prep_us = 0;
-        uint32_t n_started     = 0; // chunks whose embedding has been sent
-        uint32_t n_finished    = 0;
-        std::deque<uint32_t> in_flight; // chunks with a message in the ring, oldest first
-
-        if (pipelined) {
-            // the prototype has sent every chunk's embedding
-            for (uint32_t c = 0; c < n_chunks; ++c) {
-                chunks[c].in_ring = 0;
-                in_flight.push_back(c);
-            }
-            n_started = n_chunks;
-        }
+        uint32_t n_finished = 0;
+        std::deque<uint32_t>  in_flight;                // chunks with a message in the ring, oldest first
+        std::vector<uint32_t> n_back(n_rounds0 + 1, 0); // messages back so far, per round
+        uint32_t cur_c = 0;                             // pipelined: the next message in send order
+        uint32_t cur_r = 0;
 
         std::vector<zmq::message_t> msgs;
         std::vector<stage_time>     stage_trace;
@@ -19055,6 +19003,115 @@ static int llama_decode_internal(
             GGML_ASSERT(backend  != nullptr);
             ggml_backend_tensor_get_async(backend, out, buf, 0, buf_size);
             ggml_backend_sched_synchronize(lctx.sched[i]);
+        };
+
+        // Which chunk may send its ready message now, or -1.
+        auto pick_send = [&]() -> int32_t {
+            if (pipe) {
+                if (chunks[cur_c].ready_round == (int32_t)cur_r && in_flight.size() < depth) {
+                    return (int32_t)cur_c;
+                }
+                return -1;
+            }
+            if (in_flight.empty() && n_finished < n_chunks && chunks[n_finished].ready_round >= 0) {
+                return (int32_t)n_finished;
+            }
+            return -1;
+        };
+
+        // Send chunk c's ready message. For round 0 the embedding is computed first.
+        auto send_ready = [&](uint32_t c) -> bool {
+            chunk_state &  cs       = chunks[c];
+            llama_ubatch & ubatch   = cs.ubatch;
+            const uint32_t n_tokens = ubatch.n_tokens;
+            const uint32_t r        = (uint32_t)cs.ready_round;
+
+            if (r == 0) {
+                const int64_t t_us = ggml_time_us();
+                if (!cs.has_slot) {
+                    if (!take_slot(cs, kv_next)) {
+                        return false;
+                    }
+                    stage_prep_us += ggml_time_us() - t_us;
+                }
+                if (built != (int32_t)c) {
+                    prepare(c);
+                }
+                int n_threads = n_tokens == 1 ? cparams.n_threads : cparams.n_threads_batch;
+                ggml_threadpool_t threadpool = n_tokens == 1 ? lctx.threadpool : lctx.threadpool_batch;
+                GGML_ASSERT(n_threads > 0);
+
+                stage_time & st = cs.pending_st;
+                st          = stage_time();
+                st.rank     = my_rank;
+                st.sub_gf   = 0;
+                st.chunk_id = c;
+                st.n_tokens = n_tokens;
+                st.prep_us  = stage_prep_us;
+                st.post_us  = lctx.stage_post_us;
+                stage_prep_us      = 0;
+                lctx.stage_post_us = 0;
+
+                ubatch.activate_input  = true;
+                ubatch.activate_output = false;
+
+                const int64_t t_compute_us = ggml_time_us();
+                llama_set_inputs(lctx, ubatch);
+                {   // compute graph
+                    timer(llama_graph_compute);
+                    llama_graph_compute(lctx, gf[0], lctx.sched[0], n_threads, threadpool);
+                }
+                struct ggml_tensor * out = ggml_graph_node(gf[0], -1);
+                GGML_ASSERT(strcmp(out->name, "inp_embd") == 0);
+                copy_out(0, out, ubatch.backend_embd);
+                std::memcpy(cs.out_ne, out->ne, sizeof(cs.out_ne));
+                st.compute_us = ggml_time_us() - t_compute_us;
+            }
+
+            chunk_tag tag;
+            tag.version  = 1;
+            tag.chunk_id = c;
+            tag.round_id = r;
+            tag.n_tokens = n_tokens;
+            tag.pos_0    = ubatch.pos[0];
+            tag.flags    = c + 1 == n_chunks ? CHUNK_TAG_LAST : 0;
+
+            // The graph may have been rebuilt for another chunk since these activations
+            // were computed, so the message is described by stand-in tensors that carry
+            // only the shapes.
+            struct ggml_tensor shape_out = {};
+            struct ggml_tensor shape_pos = {};
+            std::memcpy(shape_out.ne, cs.out_ne, sizeof(cs.out_ne));
+            shape_pos.ne[0] = n_tokens;
+            struct input_tensors tensors = {&shape_out, lctx.inp_pos ? &shape_pos : nullptr};
+
+            if (stage_timing) {
+                cs.pending_st.send_wall_us = wall_time_us();
+                stage_trace.push_back(cs.pending_st);
+            }
+            llama_send_tensors(*lctx.send_socket, &ubatch, &tensors, &stage_trace, &tag);
+            stage_trace.clear();
+
+            cs.ready_round = -1;
+            cs.in_ring     = (int32_t)r;
+            in_flight.push_back(c);
+            if (pipe && ++cur_c == n_chunks) {
+                cur_c = 0;
+                cur_r++;
+            }
+            if (r == 0) {
+                prefetch(0, false);
+            }
+            return true;
+        };
+
+        auto send_all_ready = [&]() -> bool {
+            for (int32_t c = pick_send(); c >= 0; c = pick_send()) {
+                if (!send_ready((uint32_t)c)) {
+                    return false;
+                }
+            }
+            return true;
         };
 
         // Run the output head for the chunk the graph is built for and copy its logits
@@ -19094,7 +19151,6 @@ static int llama_decode_internal(
             }
 
             cs.finished = true;
-            cs.in_ring  = -1;
             n_finished++;
             if (n_finished < n_chunks) {
                 // the graph is about to be rebuilt for another chunk
@@ -19102,73 +19158,17 @@ static int llama_decode_internal(
             }
         };
 
+        stage_prep_us = ggml_time_us() - t_start_us;
+
         while (n_finished < n_chunks) {
-            // Old order: start the next chunk only when nothing is in the ring.
-            if (in_flight.empty()) {
-                GGML_ASSERT(n_started < n_chunks);
-                const uint32_t c  = n_started++;
-                chunk_state &  cs = chunks[c];
-                llama_ubatch & ubatch   = cs.ubatch;
-                const uint32_t n_tokens = ubatch.n_tokens;
-                int n_threads = n_tokens == 1 ? cparams.n_threads : cparams.n_threads_batch;
-                ggml_threadpool_t threadpool = n_tokens == 1 ? lctx.threadpool : lctx.threadpool_batch;
-                GGML_ASSERT(n_threads > 0);
-
-                if (built != (int32_t)c) {
-                    prepare(c);
-                }
-                stage_prep_us += ggml_time_us() - t_prep_us;
-
-                stage_time st;
-                st.rank     = my_rank;
-                st.sub_gf   = 0;
-                st.chunk_id = c;
-                st.n_tokens = n_tokens;
-                st.prep_us  = stage_prep_us;
-                st.post_us  = lctx.stage_post_us;
-                stage_prep_us      = 0;
-                lctx.stage_post_us = 0;
-
-                ubatch.activate_input  = true;
-                ubatch.activate_output = false;
-
-                const int64_t t_compute_us = ggml_time_us();
-                llama_set_inputs(lctx, ubatch);
-                {   // compute graph
-                    timer(llama_graph_compute);
-                    llama_graph_compute(lctx, gf[0], lctx.sched[0], n_threads, threadpool);
-                }
-                struct ggml_tensor * out = ggml_graph_node(gf[0], -1);
-                GGML_ASSERT(strcmp(out->name, "inp_embd") == 0);
-                copy_out(0, out, ubatch.backend_embd);
-                st.compute_us = ggml_time_us() - t_compute_us;
-
-                chunk_tag tag;
-                tag.version  = 1;
-                tag.chunk_id = c;
-                tag.round_id = 0;
-                tag.n_tokens = n_tokens;
-                tag.pos_0    = ubatch.pos[0];
-                tag.flags    = c + 1 == n_chunks ? CHUNK_TAG_LAST : 0;
-
-                struct input_tensors tensors = {out, lctx.inp_pos};
-                if (stage_timing) {
-                    st.send_wall_us = wall_time_us();
-                    stage_trace.push_back(st);
-                }
-                llama_send_tensors(*lctx.send_socket, &ubatch, &tensors, &stage_trace, &tag);
-                stage_trace.clear();
-                cs.in_ring = 0;
-                in_flight.push_back(c);
-
-                prefetch(0, false);
+            if (!send_all_ready()) {
+                return 1;
             }
+            GGML_ASSERT(!in_flight.empty());
 
             // get ready for the message expected first while it is on its way
             if (built != (int32_t)in_flight.front()) {
-                t_prep_us = ggml_time_us();
                 prepare(in_flight.front());
-                stage_prep_us += ggml_time_us() - t_prep_us;
             }
 
             stage_time st;
@@ -19191,25 +19191,26 @@ static int llama_decode_internal(
             llama_unpack_tensors(msgs, nullptr, false, nullptr, &tag);
 
             // Rank 0 can receive from two devices (the last rank, and a worker that holds
-            // the model's last layer), so it takes any message it is waiting for.
+            // the model's last layer), so it takes any message it is waiting for. Within
+            // one round the chunks still come back in order.
             const uint32_t c = tag.chunk_id;
             const uint32_t r = tag.round_id;
-            if (tag.version != 1 || c >= n_chunks || chunks[c].in_ring != (int32_t)r
-                    || r > n_rounds0 || tag.n_tokens != chunks[c].ubatch.n_tokens) {
+            if (tag.version != 1 || c >= n_chunks || r > n_rounds0 || chunks[c].in_ring != (int32_t)r
+                    || n_back[r] != c || tag.n_tokens != chunks[c].ubatch.n_tokens) {
                 LLAMA_LOG_ERROR("%s: rank 0 cannot use a message with tag version %u chunk %u round %u "
-                    "with %u tokens (this batch has %u chunks, chunk %u is waiting for round %d)\n",
+                    "with %u tokens (this batch has %u chunks; that chunk is waiting for round %d; "
+                    "the next chunk due back in that round is %u)\n",
                     __func__, tag.version, c, r, tag.n_tokens, n_chunks,
-                    c < n_chunks ? c : 0, c < n_chunks ? chunks[c].in_ring : -1);
+                    c < n_chunks ? chunks[c].in_ring : -1, r <= n_rounds0 ? n_back[r] : 0);
                 GGML_ABORT("activation message does not match the batch");
             }
             chunk_state & cs = chunks[c];
             in_flight.erase(std::find(in_flight.begin(), in_flight.end(), c));
             cs.in_ring = -1;
+            n_back[r]++;
 
             if (built != (int32_t)c) {
-                t_prep_us = ggml_time_us();
                 prepare(c);
-                stage_prep_us += ggml_time_us() - t_prep_us;
             }
 
             llama_ubatch & ubatch   = cs.ubatch;
@@ -19257,25 +19258,22 @@ static int llama_decode_internal(
                 st.compute_us = ggml_time_us() - t_compute_us;
 
                 if (!is_last_l) {
-                    // on to the next round
-                    struct input_tensors tensors = {out, lctx.inp_pos};
-                    if (stage_timing) {
-                        st.send_wall_us = wall_time_us();
-                        stage_trace.push_back(st);
+                    // ready for the next round; it goes out as soon as the send rule allows.
+                    // Sending first keeps the ring fed while rank 0 does its own work.
+                    std::memcpy(cs.out_ne, out->ne, sizeof(cs.out_ne));
+                    cs.pending_st  = st;
+                    cs.ready_round = (int32_t)r + 1;
+                    if (!send_all_ready()) {
+                        return 1;
                     }
-                    tag.round_id = r + 1;
-                    llama_send_tensors(*lctx.send_socket, &ubatch, &tensors, &stage_trace, &tag);
-                    stage_trace.clear();
-                    cs.in_ring = (int32_t)r + 1;
-                    in_flight.push_back(c);
-                } else if (stage_timing) {
-                    stage_log_add(st);
-                }
-
-                prefetch(i, is_last_l);
-
-                if (is_last_l) {
+                    prefetch(i, false); // a send may have rebuilt the graph; the weights are the same
+                } else {
                     // rank 0 ran the model's last layer, so the output head follows directly
+                    if (stage_timing) {
+                        stage_log_add(st);
+                    }
+                    prefetch(i, true);
+
                     stage_time st_out;
                     st_out.rank     = my_rank;
                     st_out.chunk_id = c;
@@ -19292,7 +19290,6 @@ static int llama_decode_internal(
                 kv_self.n    = llama_kv_cache_get_padding(cparams);
                 built        = -1;
             }
-            t_prep_us = ggml_time_us();
         }
 
         // leave the cache as it is after the last chunk in batch order
@@ -19427,11 +19424,6 @@ static int llama_decode_internal(
         for (size_t i = 0; i < (size_t)gf.size(); ++i) {
             const bool is_out_embd = my_rank == 0 && i == (size_t)gf.size() - 1;
             sub_gf = gf[i];
-
-            if (pipelined && i == 0) {
-                // this chunk's embedding is already in the ring
-                continue;
-            }
 
             stage_time st;
             st.rank     = my_rank;
@@ -25477,7 +25469,14 @@ void llama_perf_context_print(const struct llama_context * ctx) {
 
     // per-stage timings (PRIMA_STAGE_TIMING=1), one line per device, round and chunk.
     // Printed here, after the generated text, so they don't mix with it.
-    for (const auto & e : ctx->stage_log) {
+    // With pipelining, chunks come back interleaved. Print each chunk's records
+    // together, in the order it went round the ring, as without pipelining.
+    std::vector<stage_log_entry> stage_log_sorted = ctx->stage_log;
+    std::stable_sort(stage_log_sorted.begin(), stage_log_sorted.end(),
+        [](const stage_log_entry & a, const stage_log_entry & b) {
+            return a.decode_id != b.decode_id ? a.decode_id < b.decode_id : a.chunk_id < b.chunk_id;
+        });
+    for (const auto & e : stage_log_sorted) {
         LLAMA_LOG_INFO("stage_timing: decode=%d chunk=%d rank=%u sub=%u n_tokens=%u"
                 " prep_us=%" PRId64 " wait_us=%" PRId64 " compute_us=%" PRId64 " post_us=%" PRId64
                 " recv_wall_us=%" PRId64 " send_wall_us=%" PRId64 "\n",

@@ -339,6 +339,11 @@ numbers are wrong for pipelined runs. The per-device compute times are still rig
 
 ## Build order
 
+**Status.** Steps A1 to A4 of the implementation plan are built: tagged messages,
+per-chunk state on every device, and a rank 0 loop that sends ahead on rings with any
+number of rounds. The plan has the test results for each step. Only the one-round
+prototype has been run on a cluster so far.
+
 After validation passes:
 
 1. Tagged messages and message-driven workers, with no behaviour change. The output hash
