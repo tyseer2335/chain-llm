@@ -302,6 +302,30 @@ the old loop.
 test ring, pipelining off and on (the prototype still handles one-round rings in this
 step), and with the scramble hook on rank 0 as well as on the workers.
 
+**Status: built and checked on a laptop.**
+
+- **What was built.** Rank 0 has the chunk table, every chunk's KV slot is found before
+  anything is sent, each chunk has its own activation buffer and a fixed place in the
+  logits buffer, and rank 0 handles each returning message by its tag. It prepares for
+  the oldest message in the ring while waiting. `PRIMA_RECV_TIMEOUT` works: with a
+  worker stopped mid-prompt, rank 0 aborts and names the chunk and round it waited for.
+- **Sends are not deferred yet.** Rank 0 still sends a chunk's next round straight after
+  computing it, with one message in the ring at a time (or the prototype's pre-sent
+  chunks on a one-round ring). A4.2 adds the send rule and the sends that wait.
+- **Rank 0 without layers, or with fewer than three sub-graphs, keeps the old loop.**
+  That settles the "to check before coding" point above by falling back.
+- **Results.** Same generated text and the same sequence of stage timing records as the
+  build before, on every test ring, pipelining off and on, with and without
+  `PRIMA_TEST_SCRAMBLE` on every rank. Prompt and generation times are within run-to-run
+  noise. With the restore step removed from rank 0 in a throwaway build, the scramble
+  test gives wrong output, so it does detect a table that is not used.
+- **One odd run.** On `5,5,6` with pipelining off, the new build gave different (but
+  sensible) text once in 105 runs, and the build before never in 105. Its logs and timing
+  records match a normal run. This is within chance and looks like the unmodified
+  system's known wobble on that ring, but a small new problem is not ruled out.
+- **Not done.** No cluster run. The within-round order check from point 5 is left for
+  A4.2, where more than one message per round can be in the ring.
+
 #### A4.2 Send ahead, flow control, fallback (two days)
 
 1. **Send rule for pipelining.** A message `(c, r)` may be sent when all of these hold:
