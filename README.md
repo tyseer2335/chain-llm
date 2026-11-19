@@ -447,7 +447,7 @@ Two rules keep the tracks from colliding:
 ### Not assigned yet
 
 - **Compressed activations.** This doesn't depend on pipelining. Whoever is free first takes it, most likely Track B after the "before" benchmarks.
-- **Why the output isn't always repeatable.** Only needed if the correctness test can't tell our bugs apart from the mismatch that already exists. While building Track A it showed up three times on a laptop, always on the three-device ring with `LAYER_WINDOW=5,5,6` and always as a different but sensible sentence: with pipelining off (twice, before and after the rank 0 rewrite) and with it on (once). It has not shown up on the cluster. Nobody has looked for the cause yet.
+- **Why the output isn't always repeatable.** Only needed if the correctness test can't tell our bugs apart from the mismatch that already exists. While building Track A it showed up four times on a laptop, always on the three-device ring with `LAYER_WINDOW=5,5,6` and always as a different but sensible sentence: twice with pipelining off (before and after the rank 0 rewrite) and twice with it on (once with the prototype, once with the final engine). It has not shown up on the cluster. Nobody has looked for the cause yet.
 
 ## Running prima.cpp by hand
 
