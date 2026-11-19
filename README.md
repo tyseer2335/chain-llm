@@ -391,7 +391,7 @@ branch ─► local check ─► your dev env ─► PR + CI ─► merge ─►
 | Terraform: bootstrap, network, nodes, data store, dev/prod | ✅ Written and tested offline; ⏳ not yet applied (AWS credits being set up) |
 | `./penv` command | ✅ Done (AWS commands untested until credits work) |
 | Benchmark runner (`./penv prompts`, `./penv bench`) and data pipeline (`pipeline/`, `./penv db`) | ✅ Built and tested offline; ⏳ first AWS run |
-| Pipelined prompt processing | ⏳ Not started |
+| Pipelined prompt processing | ✅ Engine built for rings with any number of rounds, off by default (`PIPELINE_PROMPT=1`); run on a dev cluster. ⏳ Low-memory rings and prod numbers |
 | Compressed activations | ⏳ Not started |
 
 Infrastructure work is on the `infra/part4` branch until merged. See [`docs/infra.md`](docs/infra.md) for how to use it and [`docs/infra-plan.md`](docs/infra-plan.md) for the plan and costs.
@@ -405,17 +405,21 @@ Two people work on the research changes, on two tracks that touch different file
 | **A. Pipelining engine** | _name to fill in_ | `src/llama.cpp` |
 | **B. Measurement, testing and cluster** | _name to fill in_ | `penv`, `infra/`, `pipeline/`, later `common/common.cpp` |
 
-The design, the cost model and the checks behind this plan are in `docs/pipelining-design.md` (added in [PR #20](https://github.com/UofT-CSC490-F2026/prima-batched/pull/20), together with the per-stage timing that Track B uses).
+The design, the cost model and the checks behind this plan are in `docs/pipelining-design.md` (added in [PR #20](https://github.com/UofT-CSC490-F2026/prima-batched/pull/20), together with the per-stage timing that Track B uses). The step-by-step plan for Track A, with the test results of each step, is in `docs/pipelining-implementation-plan.md`.
 
 ### Track A: pipelining engine
 
-Tasks are in order. Each one builds on the one before.
+Tasks are in order. Each one builds on the one before. Tasks 1 to 4 are done and in `main`.
 
-1. **Rank 0 prototype.** Rank 0 sends every chunk into the ring without waiting for the previous one to come back, then receives them in order. This only changes rank 0, and it covers rings where each device runs its layers once.
-2. **Tagged messages.** Each message carries a chunk number and a lap number, so a device can tell chunks apart.
-3. **Per-chunk state on the workers.** Today each device assumes one chunk is in progress. This task removes that assumption. It is the hardest part.
-4. **Flow control and fallback.** Limit how many chunks are in the ring at once, and fall back to today's behaviour when pipelining isn't safe.
-5. **Low-memory rings.** For rings where a chunk goes around several times, process all chunks for one lap before starting the next, so each device loads each slice of layers once per prompt.
+1. ✅ **Rank 0 prototype** ([#22](https://github.com/UofT-CSC490-F2026/prima-batched/pull/22)). Rank 0 sends every chunk into the ring without waiting for the previous one to come back. It only covered rings where each device runs its layers once, and has since been replaced by task 4.
+2. ✅ **Tagged messages** ([#23](https://github.com/UofT-CSC490-F2026/prima-batched/pull/23)). Each message carries a chunk number and a lap number, and every device checks them.
+3. ✅ **Per-chunk state** ([#24](https://github.com/UofT-CSC490-F2026/prima-batched/pull/24) for the workers, [#26](https://github.com/UofT-CSC490-F2026/prima-batched/pull/26) for rank 0). Each device keeps a table of chunks, with each chunk's place in its KV cache, and handles every message by its tag. No device assumes an order any more.
+4. ✅ **Send ahead on any ring, flow control and fallback** ([#27](https://github.com/UofT-CSC490-F2026/prima-batched/pull/27)). Rank 0 sends lap by lap, in chunk order within a lap, with at most `PRIMA_PIPELINE_DEPTH` messages (default 8) in the ring. When pipelining cannot apply it uses the normal order and logs why. If no message arrives for `PRIMA_RECV_TIMEOUT` seconds (default 1800), rank 0 stops with an error.
+5. ⏳ **Low-memory rings.** The lap-by-lap order from task 4 already means a device needs one slice of layers at a time. What is left is making memory behave that way: ask the system to load the next slice only at the end of a lap (today it asks after every chunk), release the slice that just finished, and measure on the `lowmem` profile.
+
+**Results so far.** On a dev cluster of four machines (`hetero-4`, Llama-3.1-8B, an 833-token prompt in two chunks), pipelining gave the same generated text in every run and cut prompt time from about 207 s to 147 s (1.41 times) on a one-lap layer split and from about 210 s to 144 s (1.46 times) on a two-lap split. These are dev numbers from two runs per case. Numbers for the report still have to come from prod (Track B, tasks 3 and 4).
+
+**Known gaps.** Only two chunks have been run on a cluster, because the chunk size cannot be set there yet (Track B, task 1). Layer splits were set by hand. Nothing has been run on a GPU. On a laptop, one pipelined run in 83 gave different text, on a ring where the unmodified system also does this now and then; see "Why the output isn't always repeatable" below.
 
 ### Track B: measurement, testing and cluster
 
@@ -437,13 +441,13 @@ Tasks 1 to 3 run against the unmodified system, so they can start right away.
 
 Two rules keep the tracks from colliding:
 
-- **Only Track A edits the processing loop** (`llama_decode_internal` in `src/llama.cpp`) until the prototype is merged.
-- **Agree before changing the `stage_timing:` log lines.** Track B's summary (`python -m prima_pipeline stages`) assumes one chunk is in the ring at a time. Once chunks overlap, the link times it reports are no longer right, so the summary has to change together with the engine.
+- **Only Track A edits the processing loop** (`llama_decode_internal` in `src/llama.cpp`) until the prototype is merged. It is merged now, so say so before a larger change there.
+- **Agree before changing the `stage_timing:` log lines.** The line format has not changed. With pipelining, chunks overlap, and each chunk's lines are still printed together and in ring order, so Track B's summary (`python -m prima_pipeline stages`) reads a pipelined log. But the link times it reports now include the time a message waited in a busy device's queue, and its parts add up to more than the prompt time. The summary still has to be changed for that.
 
 ### Not assigned yet
 
 - **Compressed activations.** This doesn't depend on pipelining. Whoever is free first takes it, most likely Track B after the "before" benchmarks.
-- **Why the output isn't always repeatable.** Only needed if the correctness test can't tell our bugs apart from the mismatch that already exists.
+- **Why the output isn't always repeatable.** Only needed if the correctness test can't tell our bugs apart from the mismatch that already exists. While building Track A it showed up three times on a laptop, always on the three-device ring with `LAYER_WINDOW=5,5,6` and always as a different but sensible sentence: with pipelining off (twice, before and after the rank 0 rewrite) and with it on (once). It has not shown up on the cluster. Nobody has looked for the cause yet.
 
 ## Running prima.cpp by hand
 
