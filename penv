@@ -67,8 +67,8 @@ parse_kv() {
             PROFILE|TAG|ENV|MODEL|PROMPT|N_PREDICT|CTX|LAYER_WINDOW|NAME) ;;
             TEMP|SEED|PIPELINE|PROMPT_SET|REPEAT|LENGTHS|VERSION|COUNT|TASKS) ;;  # run, bench, prompts
             STAGE_TIMING) ;;                   # run, bench
-            PIPELINE_PROMPT) ;;                # run, bench
-            NODES|PORT|SPLIT|BUILD|SYSTEM) ;;  # ./penv local
+            PIPELINE_PROMPT|PIPELINE_DEPTH|UBATCH) ;;  # run, bench, ./penv local start
+            NODES|PORT|SPLIT|BUILD|SYSTEM|RAM) ;;      # ./penv local
             SPOT) ;;                           # ./penv up
             *) die "unknown setting '${kv%%=*}'" ;;
         esac
@@ -252,6 +252,7 @@ Local (no AWS; a ring of Docker containers on your laptop):
   ./penv local models rm <name>      delete a downloaded model
   ./penv local check                 the fixed CI test: 3-node ring, one prompt, pass/fail
     start options: SPLIT=even|halda  LAYER_WINDOW=8,8,8  CTX=4096  PORT=8080  BUILD=0
+                   RAM=3g,2g,2g (memory per rank)  UBATCH=  PIPELINE_PROMPT=1  PIPELINE_DEPTH=
 
 Your dev environment (dev-<you>):
   ./penv up [PROFILE=hetero-4]       create/update it with the image for your current commit
@@ -300,7 +301,9 @@ Setup:
 Options: PROFILE=  TAG=  NAME=<dev name>  SPOT=0  MODEL=  PROMPT=  N_PREDICT=  LAYER_WINDOW=
          TEMP=  SEED=  PIPELINE=0 (run/bench without loading the database)
          STAGE_TIMING=1 (run/bench: log per-device timings; see docs/pipelining-design.md)
-         PIPELINE_PROMPT=1 (run/bench: rank 0 sends every prompt chunk before waiting; prototype)
+         PIPELINE_PROMPT=1 (run/bench: pipelined prompt processing; see docs/pipelining-design.md)
+         PIPELINE_DEPTH=8 (most messages in the ring at once when pipelining)
+         UBATCH=512 (run/bench: prompt chunk size in tokens, set on every node)
          PENV_DRY_RUN=1 prints commands instead of running them; PENV_YES=1 skips prompts
 EOF
 }
@@ -362,7 +365,7 @@ cmd_ssh() {
 }
 
 # ring_overrides: the per-run settings (MODEL= N_PREDICT= CTX= LAYER_WINDOW= TEMP= SEED=
-# STAGE_TIMING= PIPELINE_PROMPT=)
+# STAGE_TIMING= PIPELINE_PROMPT= PIPELINE_DEPTH= UBATCH=)
 # as " KEY=VALUE" launch.sh arguments in $overrides; checks every node has MODEL
 ring_overrides() {
     overrides=""
@@ -380,6 +383,12 @@ ring_overrides() {
     [[ -n "${SEED:-}" ]]         && overrides+=" PRIMA_SEED=$SEED"
     [[ -n "${STAGE_TIMING:-}" ]] && overrides+=" PRIMA_STAGE_TIMING=$STAGE_TIMING"
     [[ -n "${PIPELINE_PROMPT:-}" ]] && overrides+=" PRIMA_PIPELINE=$PIPELINE_PROMPT"
+    [[ -n "${PIPELINE_DEPTH:-}" ]] && overrides+=" PRIMA_PIPELINE_DEPTH=$PIPELINE_DEPTH"
+    if [[ -n "${UBATCH:-}" ]]; then
+        # every node splits the prompt the same way, so workers get it too (start_workers)
+        [[ "$UBATCH" =~ ^[1-9][0-9]*$ ]] || die "UBATCH must be a positive whole number"
+        overrides+=" PRIMA_UBATCH=$UBATCH"
+    fi
     true
 }
 

@@ -16,6 +16,10 @@
 #   PRIMA_N_PREDICT tokens to generate (rank 0 only, default 64)
 #   PRIMA_CTX       context size (rank 0 only, default 1024)
 #   PRIMA_LAYER_WINDOW  fixed layers per rank, e.g. 8,8,8 (rank 0 only; unset = Halda decides)
+#   PRIMA_PREFETCH  1 (default): ask the OS to load the next layer window while waiting
+#                   (--prefetch); 0 turns that off, to measure what prefetching does
+#   PRIMA_UBATCH    prompt chunk size in tokens (-ub; default 512). Every rank must use
+#                   the same value or the ring hangs. Above 2048 it raises -b to match.
 #   PRIMA_MODE      "cli" (default): rank 0 answers PRIMA_PROMPT and exits
 #                   "server": rank 0 runs llama-server (OpenAI-style chat API) and stays up
 #   PRIMA_SERVER_PORT  server port (default 8080)
@@ -49,8 +53,12 @@ args=(
     --world "$PRIMA_WORLD" --rank "$PRIMA_RANK"
     --master "$PRIMA_MASTER" --next "$PRIMA_NEXT"
     -t "$threads"
-    --prefetch
 )
+[[ "${PRIMA_PREFETCH:-1}" != "0" ]] && args+=(--prefetch)
+if [[ -n "${PRIMA_UBATCH:-}" ]]; then
+    args+=(-ub "$PRIMA_UBATCH")
+    (( PRIMA_UBATCH > 2048 )) && args+=(-b "$PRIMA_UBATCH")
+fi
 
 program=llama-cli
 mode="${PRIMA_MODE:-cli}"

@@ -141,14 +141,21 @@ local_start() {
     fi
 
     bold "starting a $nodes-node ring: $(basename "$model")${window:+, layers $window}"
-    local settings=(PRIMA_MODE=server "PRIMA_SERVER_PORT=8080" "PRIMA_CTX=${CTX:-4096}")
+    local settings=(PRIMA_MODE=server "PRIMA_SERVER_PORT=8080" "PRIMA_CTX=${CTX:-4096}") all=""
     [[ -n "$window" ]] && settings+=("PRIMA_LAYER_WINDOW=$window")
+    [[ -n "${PIPELINE_PROMPT:-}" ]] && settings+=("PRIMA_PIPELINE=$PIPELINE_PROMPT")
+    [[ -n "${PIPELINE_DEPTH:-}" ]] && settings+=("PRIMA_PIPELINE_DEPTH=$PIPELINE_DEPTH")
+    if [[ -n "${UBATCH:-}" ]]; then
+        [[ "$UBATCH" =~ ^[1-9][0-9]*$ ]] || die "UBATCH must be a positive whole number"
+        all="PRIMA_UBATCH=$UBATCH"  # every node splits the prompt the same way
+    fi
     if [[ -n "${PENV_DRY_RUN:-}" ]]; then
-        printf '[dry-run] ring_start'; printf ' %q' "${settings[@]}"; printf '\n'
+        printf '[dry-run] ring_start'; printf ' %q' "${settings[@]}"
+        printf ' (every node: %s; memory: %s)\n' "${all:-defaults}" "${RAM:-defaults}"
         return
     fi
-    RING_IMAGE="$local_image" RING_MODEL="$model" RING_NODES="$nodes" \
-        RING_PUBLISH="127.0.0.1:$(local_port):8080" ring_start "${settings[@]}"
+    RING_IMAGE="$local_image" RING_MODEL="$model" RING_NODES="$nodes" RING_RAM="${RAM:-}" \
+        RING_ENV_ALL="$all" RING_PUBLISH="127.0.0.1:$(local_port):8080" ring_start "${settings[@]}"
 
     printf '→ waiting for the model to load'
     for (( i = 0; i < 180; i++ )); do

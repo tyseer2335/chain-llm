@@ -268,6 +268,35 @@ class Stages(unittest.TestCase):
         self.assertEqual(s["ceiling"], 1.72)          # 103 / 60
         self.assertEqual(s["ceiling_devices_only"], 1.6)  # 96 / 60
 
+    def test_disk_reads_per_device(self):
+        # same log with storage counters: rank 1 reads 8 MB on chunk 0 and 2 MB on chunk 1
+        log = STAGE_LOG
+        for old, extra in [("send_wall_us=5043000", " read_kb=8192 majflt=40"),
+                           ("send_wall_us=6020000", " read_kb=2048 majflt=10"),
+                           ("send_wall_us=5000000", " read_kb=1024 majflt=3")]:
+            log = log.replace(old, old + extra)
+        s = stages.summarize(log)
+        self.assertEqual(s["devices"][1]["disk_mb"], 10.0)
+        self.assertEqual(s["devices"][1]["disk_mb_after_chunk0"], 2.0)
+        self.assertEqual(s["devices"][1]["majflt"], 50)
+        self.assertEqual(s["devices"][0]["disk_mb"], 1.0)
+        self.assertIn("disk MB", stages.render(s))
+
+    def test_old_logs_have_no_disk_columns(self):
+        s = stages.summarize(STAGE_LOG)
+        self.assertNotIn("disk_mb", s["devices"][1])
+        self.assertNotIn("disk MB", stages.render(s))
+
+    def test_pipeline_note_stays_out_of_the_output_fingerprint(self):
+        # stderr lands at a different spot each run, even mid-line
+        note = "pipeline: on, 6 tokens in chunks of up to 4, 1 rounds, depth 8\n"
+        a = STAGE_LOG.replace("hello\n", "hel" + note + "lo\n")
+        b = STAGE_LOG.replace("generate: n_ctx = 64, n_batch = 2048, n_predict = 1, n_keep = 1\n",
+                              "generate: n_ctx = 64, n_batch = 2048, n_predict = 1, n_keep = 1\n" + note)
+        self.assertNotEqual(a, b)
+        self.assertEqual(parse_log.printed_output(a), parse_log.printed_output(STAGE_LOG))
+        self.assertEqual(parse_log.printed_output(b), parse_log.printed_output(STAGE_LOG))
+
     def test_no_stage_timings(self):
         self.assertIsNone(stages.summarize("generate: n_ctx = 64, n_batch = 8, n_predict = 1\n"))
 

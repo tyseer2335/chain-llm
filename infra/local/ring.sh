@@ -10,6 +10,9 @@
 #   RING_NODES    number of nodes (2-4)             RING_PREFIX  container name prefix
 #   RING_NET      docker network name               RING_SUBNET  first three octets, e.g. 172.28.0
 #   RING_PUBLISH  optional rank-0 port mapping, e.g. 127.0.0.1:8080:8080
+#   RING_RAM      optional memory limit per rank, e.g. 3g,256m,256m (default: ring_ram below)
+#   RING_ENV_ALL  optional KEY=VALUE settings for every node, space-separated, e.g.
+#                 "PRIMA_UBATCH=64" (the chunk size must be the same on every node)
 
 ring_launch="$(cd "$(dirname "${BASH_SOURCE[0]}")/../node" && pwd)/launch.sh"
 
@@ -31,7 +34,9 @@ ring_stop() {
 
 # ring_start [KEY=VALUE ...]: start workers, then rank 0 with the given settings
 ring_start() {
-    local host_cpus model_dir model_file env_dir rank next cpus env_file extra
+    local host_cpus model_dir model_file env_dir rank next cpus env_file extra kv
+    local rams=("${ring_ram[@]}")
+    [[ -n "${RING_RAM:-}" ]] && IFS=, read -r -a rams <<<"$RING_RAM"
     (( RING_NODES >= 2 && RING_NODES <= 4 )) || { echo "RING_NODES must be 2-4" >&2; return 1; }
     [[ -f "$RING_MODEL" ]] || { echo "model not found: $RING_MODEL" >&2; return 1; }
 
@@ -63,13 +68,14 @@ PRIMA_MASTER=$(ring_ip 0)
 PRIMA_NEXT=$(ring_ip "$next")
 PRIMA_MODEL_DIR=$model_dir
 PRIMA_MODEL=/models/$model_file
-NODE_RAM=${ring_ram[$rank]}
+NODE_RAM=${rams[$rank]:-${ring_ram[$rank]}}
 NODE_CPUS=$cpus
 NODE_NET_DELAY_MS=${ring_delay_ms[$rank]}
 NODE_NET_MBIT=${ring_mbit[$rank]}
 NODE_RING_CIDR=${RING_SUBNET}.0/24
 DOCKER_NET_ARGS="--network $RING_NET --ip $(ring_ip "$rank")$extra"
 ENV
+        for kv in ${RING_ENV_ALL:-}; do echo "$kv" >>"$env_file"; done
         if (( rank == 0 )); then
             PRIMA_NODE_ENV="$env_file" "$ring_launch" --detach "$@" >/dev/null
         else
