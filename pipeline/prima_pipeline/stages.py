@@ -9,6 +9,10 @@ around the ring one at a time, how much faster could prompt processing get at mo
                 devices' wall clocks, so it is only as good as their clock sync.
     ceiling     (sum of all busy and link times) / (the largest one). A pipeline is
                 limited by its slowest part, so this is the best possible speedup.
+                Only for a run without pipelining: in a pipelined run devices overlap,
+                and a link's time includes the time a message sat in a busy device's
+                queue, so the parts add up to more than the prompt time. For those the
+                summary says so and leaves the ceiling out.
     disk MB     what a device read from storage during the prompt (logs from builds
                 with read_kb in each record; Linux nodes only). "after chunk 0" is the
                 part read while working on later chunks. A device that reads its layers
@@ -17,7 +21,12 @@ around the ring one at a time, how much faster could prompt processing get at mo
                 device's next record, so it can land on a later chunk too.
 """
 
+import re
+
 from . import parse_log
+
+# rank 0's note when it sends chunks ahead (src/llama.cpp)
+PIPELINE_ON = re.compile(r"pipeline: on\b")
 
 
 def prompt_stages(stages, prompt_tokens=None):
@@ -46,6 +55,7 @@ def summarize(text):
     if not stages:
         return None
     log = parse_log.parse(text)
+    pipelined = PIPELINE_ON.search(text) is not None
     stages = prompt_stages(stages, log["prompt_tokens"])
 
     chunks = {(s["decode"], s["chunk"]) for s in stages}
@@ -81,14 +91,16 @@ def summarize(text):
         "prompt_tokens": log["prompt_tokens"],
         "prefill_ms": log["prefill_ms"],
         "chunks": len(chunks),
+        "pipelined": pipelined,
         "chunk_tokens": max(s["n_tokens"] for s in stages),
         "devices": {r: {k: round(v, 1) for k, v in d.items()} for r, d in sorted(devices.items())},
         "links_ms": {h: round(ms, 1) for h, ms in links.items()},
         "accounted_ms": round(total, 1),
         "bottleneck": bottleneck,
-        "ceiling": round(total / parts[bottleneck], 2) if parts[bottleneck] > 0 else None,
+        "ceiling": round(total / parts[bottleneck], 2)
+                   if parts[bottleneck] > 0 and not pipelined else None,
         "ceiling_devices_only": round(sum(busy.values()) / max(busy.values()), 2)
-                                if max(busy.values()) > 0 else None,
+                                if max(busy.values()) > 0 and not pipelined else None,
     }
 
 
@@ -108,11 +120,19 @@ def render(summary):
                      f'{d["prep_ms"]:>10}{d["post_ms"]:>10}{d["wait_ms"]:>10}'
                      + (f'{d["disk_mb"]:>10}{d["disk_mb_after_chunk0"]:>10}' if reads else ""))
     for hop, ms in s["links_ms"].items():
-        lines.append(f'{"link " + hop:10}{ms:>10}')
-    lines += [
-        "",
-        f'bottleneck: {s["bottleneck"]}',
-        f'best possible pipeline speedup: {s["ceiling"]}x '
-        f'({s["ceiling_devices_only"]}x counting devices only)',
-    ]
+        lines.append(f'{"link " + hop:10}{ms:>10}' + ("  (includes queueing)" if s["pipelined"] else ""))
+    if s["pipelined"]:
+        lines += [
+            "",
+            "this run was pipelined: devices overlap and link times include time spent",
+            "queued at a busy device, so the parts add up to more than the prompt time.",
+            "Compare its prompt time with a run without pipelining instead.",
+        ]
+    else:
+        lines += [
+            "",
+            f'bottleneck: {s["bottleneck"]}',
+            f'best possible pipeline speedup: {s["ceiling"]}x '
+            f'({s["ceiling_devices_only"]}x counting devices only)',
+        ]
     return "\n".join(lines)
