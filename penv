@@ -68,6 +68,7 @@ parse_kv() {
             TEMP|SEED|PIPELINE|PROMPT_SET|REPEAT|LENGTHS|VERSION|COUNT|TASKS) ;;  # run, bench, prompts
             STAGE_TIMING) ;;                   # run, bench
             PIPELINE_PROMPT|PIPELINE_DEPTH|UBATCH) ;;  # run, bench, ./penv local start
+            COLD) ;;                                   # run, bench
             NODES|PORT|SPLIT|BUILD|SYSTEM|RAM) ;;      # ./penv local
             SPOT) ;;                           # ./penv up
             *) die "unknown setting '${kv%%=*}'" ;;
@@ -304,6 +305,8 @@ Options: PROFILE=  TAG=  NAME=<dev name>  SPOT=0  MODEL=  PROMPT=  N_PREDICT=  L
          PIPELINE_PROMPT=1 (run/bench: pipelined prompt processing; see docs/pipelining-design.md)
          PIPELINE_DEPTH=8 (most messages in the ring at once when pipelining)
          UBATCH=512 (run/bench: prompt chunk size in tokens, set on every node)
+         COLD=1 (run/bench: empty each node's page cache before every run; use with
+                 PROFILE=lowmem, or later runs reuse cached weights past the memory limit)
          PENV_DRY_RUN=1 prints commands instead of running them; PENV_YES=1 skips prompts
 EOF
 }
@@ -365,7 +368,7 @@ cmd_ssh() {
 }
 
 # ring_overrides: the per-run settings (MODEL= N_PREDICT= CTX= LAYER_WINDOW= TEMP= SEED=
-# STAGE_TIMING= PIPELINE_PROMPT= PIPELINE_DEPTH= UBATCH=)
+# STAGE_TIMING= PIPELINE_PROMPT= PIPELINE_DEPTH= UBATCH= COLD=)
 # as " KEY=VALUE" launch.sh arguments in $overrides; checks every node has MODEL
 ring_overrides() {
     overrides=""
@@ -384,6 +387,7 @@ ring_overrides() {
     [[ -n "${STAGE_TIMING:-}" ]] && overrides+=" PRIMA_STAGE_TIMING=$STAGE_TIMING"
     [[ -n "${PIPELINE_PROMPT:-}" ]] && overrides+=" PRIMA_PIPELINE=$PIPELINE_PROMPT"
     [[ -n "${PIPELINE_DEPTH:-}" ]] && overrides+=" PRIMA_PIPELINE_DEPTH=$PIPELINE_DEPTH"
+    [[ -n "${COLD:-}" ]] && overrides+=" PRIMA_COLD=$COLD"
     if [[ -n "${UBATCH:-}" ]]; then
         # every node splits the prompt the same way, so workers get it too (start_workers)
         [[ "$UBATCH" =~ ^[1-9][0-9]*$ ]] || die "UBATCH must be a positive whole number"
