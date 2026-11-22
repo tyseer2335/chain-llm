@@ -109,6 +109,11 @@ expect "run passes STAGE_TIMING to the ring" "run-prompt.sh [0-9TZ]+ PRIMA_STAGE
 out="$(penv run NAME=bob PROMPT=hi PIPELINE_PROMPT=1)"
 expect "run passes PIPELINE_PROMPT to the ring" "run-prompt.sh [0-9TZ]+ PRIMA_PIPELINE=1 PRIMA_PROMPT=hi" "$out"
 expect "run loads the result into the database" "/opt/prima/pipeline/run.sh" "$out"
+out="$(penv run NAME=bob PROMPT=hi PIPELINE_PROMPT=1 PIPELINE_DEPTH=4 UBATCH=64)"
+expect "run passes the chunk size and depth (workers get the same settings)" \
+    "run-prompt.sh [0-9TZ]+ PRIMA_PIPELINE=1 PRIMA_PIPELINE_DEPTH=4 PRIMA_UBATCH=64 PRIMA_PROMPT=hi" "$out"
+out="$(penv run NAME=bob PROMPT=hi UBATCH=lots)"
+expect "run rejects a chunk size that isn't a number" "UBATCH must be a positive whole number" "$out"
 
 out="$(penv run NAME=bob PIPELINE=0)"
 if grep -q "pipeline/run.sh" <<<"$out"; then
@@ -212,6 +217,10 @@ expect "local models add knows presets" "Qwen2.5-3B-Instruct-GGUF/resolve/main/q
 
 out="$(penv local models add https://example.com/readme.md)"
 expect "local models add rejects non-GGUF files" "doesn't look like a .gguf" "$out"
+
+out="$(mkdir -p "$stubs/models" && touch "$stubs/models/m.gguf" && penv local start MODEL=m.gguf LAYER_WINDOW=2,2,2 BUILD=0 RAM=1g,256m,256m UBATCH=64 PIPELINE_PROMPT=1)"
+expect "local start passes pipelining to rank 0" "PRIMA_PIPELINE=1" "$out"
+expect "local start gives every node the chunk size and the memory limits" "every node: PRIMA_UBATCH=64; memory: 1g,256m,256m" "$out"
 
 out="$(penv local start NODES=7)"
 expect "local start limits the ring to 2-4 nodes" "NODES must be 2, 3 or 4" "$out"

@@ -58,6 +58,12 @@ A prima ring of 2–4 Docker containers on your laptop, built from your working 
 | `CTX=` | context length | `4096` |
 | `PORT=` | local port for the chat API | `8080` |
 | `BUILD=0` | skip rebuilding the image (faster if you haven't changed code) | build |
+| `RAM=` | memory limit per rank, e.g. `3g,256m,256m` | `3g,2g,2g,2g` |
+| `UBATCH=` | prompt chunk size in tokens, set on every node | `512` |
+| `PIPELINE_PROMPT=1` | pipelined prompt processing (rank 0 sends chunks ahead) | off |
+| `PIPELINE_DEPTH=` | most messages in the ring at once when pipelining | `8` |
+
+All nodes read the same model file here, so the page cache is shared: weights one container read are not charged to another that uses them, and `RAM=` limits are only partly real. To test low memory properly, use `infra/local/lowmem-test.sh`, which gives each rank its own copy of the model and starts from an empty cache.
 
 **Talking to it from code.** The API is OpenAI-compatible at `http://127.0.0.1:8080/v1/chat/completions`, so you can also use `curl` or any OpenAI client with that base URL.
 
