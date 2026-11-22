@@ -80,13 +80,13 @@ out="$("$here/run.sh" 2>&1)" || { echo "run.sh failed:"; echo "$out"; exit 1; }
 log="$(cat "$FAKE_LOG")"
 expect "extracts the runs from the results bucket" "aws s3 sync .* s3://results/runs/ $tmp/work/raw/runs/" "$log"
 expect "extracts only prompt manifests" "--include \*/manifest.jsonl s3://results/prompts/" "$log"
-expect "reports what it cleaned" "7 runs seen, 4 clean, 3 rejected; 2 prompts" "$out"
+expect "reports what it cleaned" "9 runs seen, 6 clean, 3 rejected; 3 prompts" "$out"
 expect "says why each run was rejected" "rejected 20261022T151500Z: duplicate of run 20261022T150000Z" "$out"
 expect "loads schema, data and views in order" "psql .*-f /sql/schema.sql -f /sql/load.sql -f /sql/curated.sql" "$log"
 expect "uses dev's local database" "-h 127.0.0.1 -p 5432 -U prima -d prima" "$log"
 expect "keeps an audit copy of the summary" "aws s3 cp .*summary.json s3://results/pipeline/" "$log"
 if [[ -n "${PGHOST:-}" ]]; then
-    expect "the database has the clean runs" "runs: 4 rows" "$out"
+    expect "the database has the clean runs" "runs: 6 rows" "$out"
 fi
 
 if (( fails > 0 )); then

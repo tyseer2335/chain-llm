@@ -136,7 +136,7 @@ class Ingest(unittest.TestCase):
     def test_fixture_bucket(self):
         with tempfile.TemporaryDirectory() as out:
             summary = ingest.ingest(RAW, out, "prima-dev-x")
-            self.assertEqual((summary["runs_seen"], summary["runs_loaded"], summary["runs_rejected"]), (7, 4, 3))
+            self.assertEqual((summary["runs_seen"], summary["runs_loaded"], summary["runs_rejected"]), (9, 6, 3))
             self.assertIn("duplicate of run 20261022T150000Z", summary["rejected"]["20261022T151500Z"][0])
             with open(Path(out) / "runs.csv", newline="") as f:
                 rows = list(csv.DictReader(f))
@@ -296,6 +296,28 @@ class Stages(unittest.TestCase):
         self.assertNotEqual(a, b)
         self.assertEqual(parse_log.printed_output(a), parse_log.printed_output(STAGE_LOG))
         self.assertEqual(parse_log.printed_output(b), parse_log.printed_output(STAGE_LOG))
+
+    def test_device_rows_get_prompt_totals_from_stage_timing(self):
+        # laptop ring, workers limited to 280 MB, pipelining on: a worker reads its
+        # 222 MB of layers once; the same prompt without pipelining reads them per chunk
+        prompts, _ = ingest.load_prompts(RAW / "prompts")
+        on = runs.build(RAW / "runs" / "20261122T042500Z", "x", prompts)
+        off = runs.build(RAW / "runs" / "20261122T042600Z", "x", prompts)
+        self.assertEqual((on.reasons, off.reasons), ([], []))
+        self.assertEqual((on.run["system"], off.run["system"]), ("prima-batched", "prima.cpp"))
+        self.assertIn("cold_cache", on.run["flags"])
+        self.assertEqual(on.run["rounds"], 3)  # 16 layers, windows 2,2,2
+        self.assertEqual(on.devices[1]["prefill_disk_read_mb"], 228.1)
+        self.assertEqual(off.devices[1]["prefill_disk_read_mb"], 3261.0)
+        self.assertEqual(on.devices[1]["prefill_compute_ms"], 5930.7)
+        self.assertEqual(on.devices[1]["ram_limit_gb"], 0.273)
+        self.assertEqual(on.run["output_sha256"], off.run["output_sha256"])
+
+    def test_device_rows_without_stage_timing_are_null(self):
+        prompts, _ = ingest.load_prompts(RAW / "prompts")
+        r = runs.build(RAW / "runs" / "20261022T150000Z", "x", prompts)
+        self.assertIsNone(r.devices[0]["prefill_compute_ms"])
+        self.assertIsNone(r.devices[0]["prefill_disk_read_mb"])
 
     def test_no_stage_timings(self):
         self.assertIsNone(stages.summarize("generate: n_ctx = 64, n_batch = 8, n_predict = 1\n"))

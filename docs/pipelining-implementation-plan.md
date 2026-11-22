@@ -510,7 +510,12 @@ we first measured what the A4 engine reads from disk when memory is short.
   run, and nothing empties the page cache. Weights cached during the previous run stay
   charged to the old container, so the next one can use them without its memory limit
   applying. On `lowmem` (2 to 8 GB of real memory per node) that makes the profile less
-  short of memory than it says after the first run. Empty the cache before each run.
+  short of memory than it says after the first run. `COLD=1` on `./penv run` and
+  `./penv bench` empties each node's page cache before its container starts, and the
+  run gets the `cold_cache` flag in the database. Use it for every `lowmem` run.
+- **In the database.** With `STAGE_TIMING=1`, each `run_devices` row now has the device's
+  prompt totals: `prefill_compute_ms`, `prefill_wait_ms`, `prefill_prefetch_ms`,
+  `prefill_disk_read_mb` and `prefill_majflt`. Fixed layer splits also get `rounds`.
 
 ## Test rings
 

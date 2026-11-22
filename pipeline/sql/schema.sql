@@ -105,8 +105,22 @@ CREATE TABLE IF NOT EXISTS run_devices (
     layer_window        integer,
     gpu_layers          integer,
     profile             jsonb,            -- every row of Halda's device table, as printed
+    -- prompt processing on this device, summed over its stage timing records (null for
+    -- runs without PRIMA_STAGE_TIMING=1; the disk columns need a build that counts reads)
+    prefill_compute_ms  double precision,
+    prefill_wait_ms     double precision,  -- blocked waiting for activations
+    prefill_prefetch_ms double precision,
+    prefill_disk_read_mb double precision, -- read from storage, e.g. weights paged back in
+    prefill_majflt      bigint,            -- page faults that waited for storage
     PRIMARY KEY (run_id, rank)
 );
+
+-- Columns added after the first release
+ALTER TABLE run_devices ADD COLUMN IF NOT EXISTS prefill_compute_ms double precision;
+ALTER TABLE run_devices ADD COLUMN IF NOT EXISTS prefill_wait_ms double precision;
+ALTER TABLE run_devices ADD COLUMN IF NOT EXISTS prefill_prefetch_ms double precision;
+ALTER TABLE run_devices ADD COLUMN IF NOT EXISTS prefill_disk_read_mb double precision;
+ALTER TABLE run_devices ADD COLUMN IF NOT EXISTS prefill_majflt bigint;
 
 -- Runs that failed validation, with the reasons. Kept so nothing disappears silently.
 CREATE TABLE IF NOT EXISTS rejected_runs (
