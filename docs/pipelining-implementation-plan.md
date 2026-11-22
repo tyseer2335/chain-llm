@@ -397,7 +397,8 @@ step), and with the scramble hook on rank 0 as well as on the workers.
   records are together and in ring order, exactly as without pipelining. The summary
   tool reads a pipelined log without changes. What it calls link time now includes the
   time a message waited in a busy device's queue, and the parts add up to more than the
-  prompt time because devices overlap. Track B should relabel or split that.
+  prompt time because devices overlap. The summary now marks a pipelined log, labels its
+  link times as including queueing, and leaves out the speedup ceiling.
 - **Output.** Laptop, Llama-3.2-1B, 834 tokens. Rings `8,8`, `5,5,6`, `2,3,3`, `2,2,2`
   and `2,6,2`; chunks of 256 (4 chunks) and of 64 (14 chunks); depth 1, 2, 3, 4 and 8;
   with and without the scramble hook on every rank; a one-chunk prompt. Pipelining on

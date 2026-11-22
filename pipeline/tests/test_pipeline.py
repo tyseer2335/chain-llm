@@ -282,6 +282,22 @@ class Stages(unittest.TestCase):
         self.assertEqual(s["devices"][0]["disk_mb"], 1.0)
         self.assertIn("disk MB", stages.render(s))
 
+    def test_pipelined_run_has_no_ceiling(self):
+        s = stages.summarize((RAW / "runs" / "20261122T042500Z" / "rank0.log").read_text())
+        self.assertTrue(s["pipelined"])
+        self.assertIsNone(s["ceiling"])
+        self.assertIsNone(s["ceiling_devices_only"])
+        self.assertEqual(s["chunks"], 15)
+        text = stages.render(s)
+        self.assertIn("this run was pipelined", text)
+        self.assertNotIn("best possible pipeline speedup", text)
+
+    def test_unpipelined_run_keeps_its_ceiling(self):
+        s = stages.summarize((RAW / "runs" / "20261122T042600Z" / "rank0.log").read_text())
+        self.assertFalse(s["pipelined"])
+        self.assertIsNotNone(s["ceiling"])
+        self.assertIn("best possible pipeline speedup", stages.render(s))
+
     def test_old_logs_have_no_disk_columns(self):
         s = stages.summarize(STAGE_LOG)
         self.assertNotIn("disk_mb", s["devices"][1])

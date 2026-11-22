@@ -442,7 +442,7 @@ Tasks 1 to 3 run against the unmodified system, so they can start right away.
 Two rules keep the tracks from colliding:
 
 - **Only Track A edits the processing loop** (`llama_decode_internal` in `src/llama.cpp`) until the prototype is merged. It is merged now, so say so before a larger change there.
-- **Agree before changing the `stage_timing:` log lines.** The line format has not changed. With pipelining, chunks overlap, and each chunk's lines are still printed together and in ring order, so Track B's summary (`python -m prima_pipeline stages`) reads a pipelined log. But the link times it reports now include the time a message waited in a busy device's queue, and its parts add up to more than the prompt time. The summary still has to be changed for that.
+- **Agree before changing the `stage_timing:` log lines.** The line format has not changed. With pipelining, chunks overlap, and each chunk's lines are still printed together and in ring order, so Track B's summary (`python -m prima_pipeline stages`) reads a pipelined log. But the link times it reports now include the time a message waited in a busy device's queue, and its parts add up to more than the prompt time. For a pipelined log the summary now says so and leaves out the speedup ceiling, which only means something for a run without pipelining.
 
 ### Not assigned yet
 
