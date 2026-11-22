@@ -459,6 +459,59 @@ memory at a time. What is left is making sure memory behaves that way.
 **Done when:** on `lowmem`, each device reads each slice of layers once per prompt
 instead of once per chunk, and prompt time is lower than unpipelined.
 
+**Measured before building it (laptop).** To find out whether steps 1 and 2 are needed,
+we first measured what the A4 engine reads from disk when memory is short.
+
+- **How.** `infra/local/lowmem-test.sh`: three containers on one laptop, Llama-3.2-1B,
+  `LAYER_WINDOW=2,2,2` (three rounds), a 926-token prompt in 15 chunks of 64. Each worker
+  runs three slices of two layers, 74 MB each and 222 MB in total, and needs about 170 MB
+  besides the weights. The workers' memory limit (`RAM=`) is what we vary. Each rank reads
+  its own copy of the model, and the page cache is emptied before the ring starts.
+  Without both, weights cached by one container are not charged to another one that
+  uses them, and the limits do not hold (see the note below). Disk reads come from each
+  container's cgroup counters, and with stage timing from the device's own count
+  (`read_kb` in each `stage_timing:` record, new in this step). The two agree within 3%.
+- **Results** (rank 1; rank 2 is similar; three prompts after a warm-up):
+
+  | Worker memory | Room for weights | Off: read per prompt | On: read per prompt |
+  |---|---|---|---|
+  | 1 GB | all three slices | 0 | 0 |
+  | 360 MB | about 2.5 slices | 1.6 to 1.7 GB | |
+  | 280 MB | about 1.4 slices | 3.25 GB (all of it, every chunk) | 0.22 GB (once) |
+  | 260 MB | just over one slice | | 0.22 GB (once) |
+  | 240 MB | under one slice | 3.29 GB | 1.4 to 1.7 GB |
+  | 220 MB | about half a slice | | 2.5 to 3.4 GB |
+
+- **What this shows.**
+  - The round-by-round order from A4 already reads each slice once per prompt, as long
+    as a device has room for one slice. The normal order needs room for all of a
+    device's slices, or it reads them again for every chunk: 15 times as much here.
+  - Prefetching the next round's slice after every chunk did not cause extra reads at
+    any limit we tried. With stage timing, the reads after chunk 0 are 6% to 18% of the
+    total with pipelining on (the next slice read early) and 93% with it off (the same
+    slices read again).
+  - Turning prefetch off altogether (`PREFETCH=0`) changed nothing either. Pipelining on
+    at 260 MB: 213 to 220 MB read in 6.1 to 6.2 s without prefetch, 217 to 229 MB in 6.0
+    to 6.2 s with it. At 240 MB both read 1.6 to 2.8 GB. Off at 280 MB: 3.24 GB without
+    and 3.25 GB with it, 45 to 48 s both ways. So moving the prefetch to round ends
+    (step 1) or releasing the finished slice (step 2) cannot reduce disk reads here. They
+    may still matter for time on the cluster, where disk reads are slower and limited.
+  - With less room than one slice, pipelining reads parts of the slice again for every
+    chunk too. Smaller windows (more rounds) would fix that. So with pipelining, the
+    memory a device needs is one round's window, not all of its layers, and the layer
+    split could use that.
+  - Output: identical in all runs, off and on, old and new build.
+- **Times are not for the report.** Pipelining on took 5.6 to 6.1 s and off 46 to 48 s
+  at 280 MB, but disk reads here hit a VM disk that macOS caches, and off spends most of
+  its time between devices, not computing (rank 1 computes for 6.6 s of 47 s). That is
+  not explained yet. It is not dropped packets (no TCP retransmissions). The cluster has
+  to give the time numbers.
+- **Note for the cluster run (step 3).** `./penv bench` restarts the containers for every
+  run, and nothing empties the page cache. Weights cached during the previous run stay
+  charged to the old container, so the next one can use them without its memory limit
+  applying. On `lowmem` (2 to 8 GB of real memory per node) that makes the profile less
+  short of memory than it says after the first run. Empty the cache before each run.
+
 ## Test rings
 
 Run every step on all of these. The first five run on a laptop with Llama-3.2-1B (16
