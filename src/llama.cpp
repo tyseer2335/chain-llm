@@ -44,6 +44,10 @@
     #endif
 #endif
 
+#if defined(__linux__)
+    #include <sys/resource.h> // getrusage, for the storage counters in stage timing
+#endif
+
 #if defined(_WIN32)
     #define WIN32_LEAN_AND_MEAN
     #ifndef NOMINMAX
@@ -137,6 +141,8 @@ struct stage_time {
     int64_t  post_us      = 0; // work after this device's previous send (weight prefetch)
     int64_t  recv_wall_us = 0; // wall clock when the activations arrived (0 = nothing received)
     int64_t  send_wall_us = 0; // wall clock just before sending (0 = nothing sent)
+    int64_t  read_kb      = 0; // KB this device read from storage since its previous record
+    int64_t  majflt       = 0; // page faults that waited for storage since its previous record
 };
 
 // Identity of one activation message. Every device knows how the batch splits into
@@ -201,6 +207,32 @@ static int pipeline_depth() {
 static int64_t wall_time_us() {
     return std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+// What this process has read from storage so far: bytes (weights paged in through mmap
+// and read ahead by prefetch count too) and page faults that had to wait for a read.
+// Shows whether a device reads its layers once per prompt or again for every chunk.
+// Linux only; zeros elsewhere.
+static void storage_reads(int64_t & read_bytes, int64_t & majflt) {
+    read_bytes = 0;
+    majflt     = 0;
+#if defined(__linux__)
+    if (FILE * f = fopen("/proc/self/io", "r")) {
+        char      key[32];
+        long long value = 0;
+        while (fscanf(f, "%31s %lld", key, &value) == 2) {
+            if (strcmp(key, "read_bytes:") == 0) {
+                read_bytes = value;
+                break;
+            }
+        }
+        fclose(f);
+    }
+    struct rusage ru;
+    if (getrusage(RUSAGE_SELF, &ru) == 0) {
+        majflt = ru.ru_majflt;
+    }
+#endif
 }
 
 
@@ -3538,6 +3570,8 @@ struct llama_context {
     std::vector<stage_log_entry> stage_log;            // rank 0: every stage of every chunk
     int32_t                      stage_decode_id = -1; // rank 0: current llama_decode call
     int64_t                      stage_post_us   = 0;  // time spent after the last send
+    int64_t                      stage_read_bytes = -1; // storage_reads() at this device's last record (-1 = none yet)
+    int64_t                      stage_majflt     = 0;
 };
 
 struct llama_lora_weight {
@@ -18471,6 +18505,20 @@ static int llama_decode_internal(
             lctx.stage_log.push_back({lctx.stage_decode_id, (int32_t)t.chunk_id, t});
         }
     };
+    // Put what this device read from storage since its previous record into t. Called
+    // when a stage's compute is done, so a stage's count also holds what the prefetch
+    // after this device's previous send read ahead.
+    auto stage_reads_take = [&](stage_time & t) {
+        int64_t read_bytes = 0;
+        int64_t majflt     = 0;
+        storage_reads(read_bytes, majflt);
+        if (lctx.stage_read_bytes >= 0) {
+            t.read_kb = (read_bytes - lctx.stage_read_bytes) / 1024;
+            t.majflt  = majflt - lctx.stage_majflt;
+        }
+        lctx.stage_read_bytes = read_bytes;
+        lctx.stage_majflt     = majflt;
+    };
 
     if (my_rank != 0) {
         if (llama_recv_meta(*lctx.recv_socket, &meta) == -1) {
@@ -18772,6 +18820,9 @@ static int llama_decode_internal(
             ggml_backend_tensor_get_async(backend, sub_gf_out, ubatch.backend_embd, 0, buf_size);
             ggml_backend_sched_synchronize(lctx.sched[r]);
             st.compute_us = ggml_time_us() - t_compute_us;
+            if (!stage_trace.empty()) {
+                stage_reads_take(st);
+            }
 
             // send the result to the next node, or to the master after the last layer
             {
@@ -19066,6 +19117,9 @@ static int llama_decode_internal(
                 copy_out(0, out, ubatch.backend_embd);
                 std::memcpy(cs.out_ne, out->ne, sizeof(cs.out_ne));
                 st.compute_us = ggml_time_us() - t_compute_us;
+                if (stage_timing) {
+                    stage_reads_take(st);
+                }
             }
 
             chunk_tag tag;
@@ -19136,6 +19190,7 @@ static int llama_decode_internal(
             }
             if (stage_timing) {
                 st.compute_us = ggml_time_us() - t_compute_us;
+                stage_reads_take(st);
                 stage_log_add(st);
             }
 
@@ -19256,6 +19311,9 @@ static int llama_decode_internal(
 
                 copy_out(i, out, is_last_l ? ubatch.out_embd : ubatch.backend_embd);
                 st.compute_us = ggml_time_us() - t_compute_us;
+                if (stage_timing) {
+                    stage_reads_take(st);
+                }
 
                 if (!is_last_l) {
                     // ready for the next round; it goes out as soon as the send rule allows.
@@ -19492,6 +19550,7 @@ static int llama_decode_internal(
             if (is_output) {
                 if (stage_timing) {
                     st.compute_us = ggml_time_us() - t_compute_us;
+                    stage_reads_take(st);
                     stage_log_add(st);
                 }
                 break;
@@ -19521,6 +19580,9 @@ static int llama_decode_internal(
             ggml_backend_tensor_get_async(backend, sub_gf_out, embd_buf, 0, buf_size);
             ggml_backend_sched_synchronize(lctx.sched[i]);
             st.compute_us = ggml_time_us() - t_compute_us;
+            if (my_rank == 0 ? stage_timing : !stage_trace.empty()) {
+                stage_reads_take(st);
+            }
 
             // send the result to the next node or the master
             if (!(n_world == 1 || (my_rank == 0 && is_last_l))) {
@@ -25479,10 +25541,11 @@ void llama_perf_context_print(const struct llama_context * ctx) {
     for (const auto & e : stage_log_sorted) {
         LLAMA_LOG_INFO("stage_timing: decode=%d chunk=%d rank=%u sub=%u n_tokens=%u"
                 " prep_us=%" PRId64 " wait_us=%" PRId64 " compute_us=%" PRId64 " post_us=%" PRId64
-                " recv_wall_us=%" PRId64 " send_wall_us=%" PRId64 "\n",
+                " recv_wall_us=%" PRId64 " send_wall_us=%" PRId64
+                " read_kb=%" PRId64 " majflt=%" PRId64 "\n",
                 e.decode_id, e.chunk_id, e.t.rank, e.t.sub_gf, e.t.n_tokens,
                 e.t.prep_us, e.t.wait_us, e.t.compute_us, e.t.post_us,
-                e.t.recv_wall_us, e.t.send_wall_us);
+                e.t.recv_wall_us, e.t.send_wall_us, e.t.read_kb, e.t.majflt);
     }
 }
 

@@ -9,6 +9,12 @@ around the ring one at a time, how much faster could prompt processing get at mo
                 devices' wall clocks, so it is only as good as their clock sync.
     ceiling     (sum of all busy and link times) / (the largest one). A pipeline is
                 limited by its slowest part, so this is the best possible speedup.
+    disk MB     what a device read from storage during the prompt (logs from builds
+                with read_kb in each record; Linux nodes only). "after chunk 0" is the
+                part read while working on later chunks. A device that reads its layers
+                once per prompt reads almost all of it on chunk 0; one that re-reads
+                them for every chunk reads most of it after. Prefetch counts toward the
+                device's next record, so it can land on a later chunk too.
 """
 
 from . import parse_log
@@ -43,6 +49,8 @@ def summarize(text):
     stages = prompt_stages(stages, log["prompt_tokens"])
 
     chunks = {(s["decode"], s["chunk"]) for s in stages}
+    has_reads = any("read_kb" in s for s in stages)
+    first_chunk = min(chunks)
     devices, links = {}, {}
     prev = None
     for s in stages:
@@ -53,6 +61,12 @@ def summarize(text):
         d["post_ms"] += s["post_us"] / 1000
         d["wait_ms"] += s["wait_us"] / 1000
         d["busy_ms"] += (s["compute_us"] + s["prep_us"] + s["post_us"]) / 1000
+        if has_reads:
+            mb = s.get("read_kb", 0) / 1024
+            d["disk_mb"] = d.get("disk_mb", 0.0) + mb
+            d["disk_mb_after_chunk0"] = d.get("disk_mb_after_chunk0", 0.0) + (
+                mb if (s["decode"], s["chunk"]) != first_chunk else 0.0)
+            d["majflt"] = d.get("majflt", 0) + s.get("majflt", 0)
         same_chunk = prev and (prev["decode"], prev["chunk"]) == (s["decode"], s["chunk"])
         if same_chunk and prev["send_wall_us"] and s["recv_wall_us"]:
             hop = f'{prev["rank"]}->{s["rank"]}'
@@ -81,15 +95,18 @@ def summarize(text):
 def render(summary):
     """The summary as text for a terminal."""
     s = summary
+    reads = any("disk_mb" in d for d in s["devices"].values())
     lines = [
         f'prompt: {s["prompt_tokens"]} tokens in {s["chunks"]} chunks of up to {s["chunk_tokens"]}',
         f'prompt eval time: {s["prefill_ms"]} ms, of which {s["accounted_ms"]} ms is accounted for below',
         "",
-        f'{"":10}{"busy ms":>10}{"compute":>10}{"setup":>10}{"prefetch":>10}{"waiting":>10}',
+        f'{"":10}{"busy ms":>10}{"compute":>10}{"setup":>10}{"prefetch":>10}{"waiting":>10}'
+        + (f'{"disk MB":>10}{"after c0":>10}' if reads else ""),
     ]
     for rank, d in s["devices"].items():
         lines.append(f'{"rank " + str(rank):10}{d["busy_ms"]:>10}{d["compute_ms"]:>10}'
-                     f'{d["prep_ms"]:>10}{d["post_ms"]:>10}{d["wait_ms"]:>10}')
+                     f'{d["prep_ms"]:>10}{d["post_ms"]:>10}{d["wait_ms"]:>10}'
+                     + (f'{d["disk_mb"]:>10}{d["disk_mb_after_chunk0"]:>10}' if reads else ""))
     for hop, ms in s["links_ms"].items():
         lines.append(f'{"link " + hop:10}{ms:>10}')
     lines += [
