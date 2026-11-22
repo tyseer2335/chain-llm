@@ -8,8 +8,9 @@
 #   run-prompt.sh <run_id> [KEY=VALUE ...]
 #
 # KEY=VALUE pairs go to launch.sh (PRIMA_PROMPT=, PRIMA_PROMPT_FILE=, PRIMA_MODEL=,
-# PRIMA_CTX=, PRIMA_N_PREDICT=, PRIMA_TEMP=, PRIMA_SEED=, PRIMA_LAYER_WINDOW=). Two
-# are only recorded: PROMPT_ID= (from a prompt set) and SYSTEM= (default prima.cpp).
+# PRIMA_CTX=, PRIMA_N_PREDICT=, PRIMA_TEMP=, PRIMA_SEED=, PRIMA_LAYER_WINDOW=,
+# PRIMA_UBATCH=, PRIMA_PIPELINE=). Two are only recorded: PROMPT_ID= (from a prompt set)
+# and SYSTEM= (default prima-batched with PRIMA_PIPELINE=1, else prima.cpp).
 # Ranks 1..n must already be running (./penv run and ./penv bench start them).
 set -euo pipefail
 
@@ -20,7 +21,7 @@ set -a
 source "${PRIMA_NODE_ENV:-/etc/prima/node.env}"
 set +a
 
-prompt_id="" system="prima.cpp" launch=()
+prompt_id="" system="" launch=()
 for kv in "$@"; do
     case "$kv" in
         PROMPT_ID=*) prompt_id="${kv#*=}" ;;
@@ -29,6 +30,9 @@ for kv in "$@"; do
         *) echo "expected KEY=VALUE, got: $kv" >&2; exit 1 ;;
     esac
 done
+
+# the database compares pipelined runs ("prima-batched") with the stock order ("prima.cpp")
+[[ -n "$system" ]] || { [[ "${PRIMA_PIPELINE:-0}" == "1" ]] && system=prima-batched || system=prima.cpp; }
 
 started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 "$(dirname "$0")/launch.sh" --detach "${launch[@]}"
@@ -45,13 +49,14 @@ meta="$(jq -n \
     --arg prompt_id "$prompt_id" --arg layer_window "${PRIMA_LAYER_WINDOW:-}" \
     --arg n_predict "${PRIMA_N_PREDICT:-}" --arg ctx "${PRIMA_CTX:-}" \
     --arg temp "${PRIMA_TEMP:-}" --arg seed "${PRIMA_SEED:-}" \
+    --arg chunk_size "${PRIMA_UBATCH:-512}" \
     --argjson exit_code "$exit_code" --argjson cluster "$cluster" '
     def opt: if . == "" then null else . end;
     def num: if . == "" then null else tonumber end;
     {run_id: $run_id, started_at: $started, env: $env, system: $system, image: $image,
      model: $model, prompt_id: ($prompt_id | opt), layer_window: ($layer_window | opt),
      n_predict: ($n_predict | num), ctx: ($ctx | num), temperature: ($temp | num),
-     seed: ($seed | num), exit_code: $exit_code,
+     seed: ($seed | num), chunk_size: ($chunk_size | num), exit_code: $exit_code,
      profile: $cluster.profile, cluster: $cluster.nodes}')"
 
 dest="s3://${PRIMA_RESULTS_BUCKET}/runs/${run_id}"

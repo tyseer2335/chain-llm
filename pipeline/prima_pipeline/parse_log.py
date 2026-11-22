@@ -26,6 +26,11 @@ SEED = re.compile(r"^sampler seed: (\d+)", re.M)
 TEMP = re.compile(r"\btemp = ([\d.]+)")
 GENERATE = re.compile(r"^generate: n_ctx = (\d+), n_batch = (\d+), n_predict = (-?\d+)", re.M)
 
+# Pipelined prompt processing logs one of these on stderr while the prompt is processed
+# (src/llama.cpp). Docker interleaves stderr with the printed text at a different spot
+# each run, sometimes mid-line, so it is cut out before fingerprinting the output.
+PIPELINE_NOTE = re.compile(r"pipeline: (?:on|off)\b[^\n]*\n")
+
 # infra/node/start-ring.sh: "[prima-node] llama-cli rank=0/4 master=... next=..."
 RING = re.compile(r"^\[prima-node\] \S+ rank=(\d+)/(\d+)", re.M)
 
@@ -170,14 +175,15 @@ def parse_stage_timings(text):
 def printed_output(text):
     """The text llama-cli printed to stdout: the prompt echo plus the generated tokens.
 
-    It sits between the "generate:" line and the perf report. A fingerprint of it is
-    enough to check that two runs at temperature 0 produced the same output.
+    It sits between the "generate:" line and the perf report, minus the "pipeline:"
+    notes stderr mixed into it. A fingerprint of it is enough to check that two runs
+    at temperature 0 produced the same output.
     """
     start = GENERATE.search(text)
     end = text.find("llama_perf_", start.end() if start else 0)
     if not start or end < 0:
         return None
-    return text[start.end():end].strip()
+    return PIPELINE_NOTE.sub("", text[start.end():end]).strip()
 
 
 def cells(line):
