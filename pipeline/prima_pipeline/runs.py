@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 
-from . import parse_log
+from . import parse_log, stages
 
 STAMP = re.compile(r"^(\d{8}T\d{6}Z)")
 
@@ -69,7 +69,8 @@ def build(folder, env_default, known_prompts):
         return out
     raw = log_path.read_bytes()
     out.log_sha256 = hashlib.sha256(raw).hexdigest()
-    log = parse_log.parse(raw.decode("utf-8", errors="replace"))
+    text = raw.decode("utf-8", errors="replace")
+    log = parse_log.parse(text)
 
     try:
         meta = read_meta(folder)
@@ -105,6 +106,11 @@ def build(folder, env_default, known_prompts):
     layer_window = [halda.get(r, (0, 0))[0] for r in range(world)] if halda else parse_window(meta.get("layer_window"))
     active = sum(1 for w in layer_window if w > 0) if layer_window else world
     scheduler = "halda" if halda else "fixed"
+    # Halda prints its rounds; with a fixed split it is layers / window total, rounded up
+    rounds = log["rounds"]
+    n_layer = (log["model"] or {}).get("num_layers")
+    if rounds is None and layer_window and sum(layer_window) > 0 and n_layer:
+        rounds = -(-n_layer // sum(layer_window))
 
     flags = []
     if meta.get("legacy"):
@@ -119,6 +125,12 @@ def build(folder, env_default, known_prompts):
         flags.append("device_dropped")
     if not cluster_nodes:
         flags.append("no_cluster_config")
+    if meta.get("cold_cache"):
+        flags.append("cold_cache")  # page cache emptied before the run (COLD=1)
+
+    # per-device prompt totals from the stage timing records (PRIMA_STAGE_TIMING=1)
+    stage_summary = stages.summarize(text)
+    stage_devices = stage_summary["devices"] if stage_summary else {}
 
     out.model = {"model_id": model_id, **log["model"]}
     decode_steps = log["decode_steps"] or 0
@@ -142,7 +154,7 @@ def build(folder, env_default, known_prompts):
         "seed": log["seed"],
         "chunk_size": meta.get("chunk_size"),
         "scheduler": scheduler,
-        "rounds": log["rounds"],
+        "rounds": rounds,
         "layer_window": layer_window,
         "load_ms": log["load_ms"],
         "ttft_ms": log["prefill_ms"],
@@ -177,6 +189,12 @@ def build(folder, env_default, known_prompts):
         row["layer_window"] = window
         row["gpu_layers"] = gpu
         row["profile"] = props or None
+        st = stage_devices.get(rank, {})
+        row["prefill_compute_ms"] = st.get("compute_ms")
+        row["prefill_wait_ms"] = st.get("wait_ms")
+        row["prefill_prefetch_ms"] = st.get("post_ms")
+        row["prefill_disk_read_mb"] = st.get("disk_mb")
+        row["prefill_majflt"] = st.get("majflt")
         out.devices.append(row)
     return out
 

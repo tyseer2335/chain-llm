@@ -22,6 +22,8 @@
 #   NODE_RING_CIDR      subnet of the ring; only traffic to it is delayed/capped
 #   DOCKER_NET_ARGS     extra docker flags, e.g. networking (default: --network host)
 #   PRIMA_CONTAINER_PREFIX  container name prefix (default prima → prima-<rank>)
+#   PRIMA_COLD=1        empty this machine's page cache before starting, so the node
+#                       reads its weights from disk under its own memory limit (see below)
 #   PRIMA_*             anything else is passed to start-ring.sh (PROMPT, N_PREDICT, ...)
 set -euo pipefail
 
@@ -85,6 +87,16 @@ while IFS='=' read -r key _; do
 done < <(env)
 
 docker rm -f "$name" >/dev/null 2>&1 || true
+
+# Weights cached while an earlier container ran stay charged to that container after it
+# is gone, and a new container that maps them is not charged, so its memory limit does
+# not apply to them. With PRIMA_COLD=1 the page cache is emptied first. A privileged
+# container shares the kernel, so this works on EC2 and in Docker Desktop alike.
+if [[ "${PRIMA_COLD:-0}" == "1" ]]; then
+    docker run --rm --privileged --entrypoint sh "$PRIMA_IMAGE" \
+        -c 'sync; echo 3 > /proc/sys/vm/drop_caches' >/dev/null
+fi
+
 if (( detach )); then
     docker run -d "${args[@]}" "$PRIMA_IMAGE" >/dev/null
     echo "[launch] started $name (detached)"

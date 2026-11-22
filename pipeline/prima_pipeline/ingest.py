@@ -35,7 +35,8 @@ COLUMNS = {
         "disk_limit_mbps", "net_delay_ms", "net_limit_mbit", "device_name", "cpu_cores",
         "cpu_gflops_f32", "cpu_gflops_q4k", "mem_total_gib", "mem_avail_gib",
         "ram_read_gbps", "disk_read_seq_gbps", "disk_read_rnd_gbps", "layer_window",
-        "gpu_layers", "profile",
+        "gpu_layers", "profile", "prefill_compute_ms", "prefill_wait_ms",
+        "prefill_prefetch_ms", "prefill_disk_read_mb", "prefill_majflt",
     ],
     "rejected_runs": ["run_id", "raw_key", "reasons"],
     "reference_results": [

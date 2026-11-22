@@ -112,6 +112,8 @@ expect "run loads the result into the database" "/opt/prima/pipeline/run.sh" "$o
 out="$(penv run NAME=bob PROMPT=hi PIPELINE_PROMPT=1 PIPELINE_DEPTH=4 UBATCH=64)"
 expect "run passes the chunk size and depth (workers get the same settings)" \
     "run-prompt.sh [0-9TZ]+ PRIMA_PIPELINE=1 PRIMA_PIPELINE_DEPTH=4 PRIMA_UBATCH=64 PRIMA_PROMPT=hi" "$out"
+out="$(penv run NAME=bob PROMPT=hi COLD=1)"
+expect "run can empty each node's page cache first" "run-prompt.sh [0-9TZ]+ PRIMA_COLD=1 PRIMA_PROMPT=hi" "$out"
 out="$(penv run NAME=bob PROMPT=hi UBATCH=lots)"
 expect "run rejects a chunk size that isn't a number" "UBATCH must be a positive whole number" "$out"
 
