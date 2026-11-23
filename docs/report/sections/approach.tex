@@ -28,8 +28,9 @@ The model ignores attention's growth as the cache fills, which affects both sche
 With one round, sending every chunk at once works.
 With several, if chunk~2 enters round~1 while chunk~1 is in round~2, a device needs two layer windows in memory at once, which is exactly what it cannot afford when rounds exist.
 We swap the loop order: \textbf{every chunk passes round $r$ before any chunk enters round $r{+}1$}, in chunk order within a round.
-Each device then needs one window at a time and, in principle, reads it once per prompt instead of once per chunk; with one round this is the simple pipeline.
-The cost is that a busy device has no idle time to hide its prefetch. Making memory follow this order is in progress (\cref{sec:future}).
+Each device then needs one window at a time and reads it once per prompt instead of once per chunk; with one round this is the simple pipeline.
+Sequentially, a device needs room for \emph{all} its windows or it re-reads them for every chunk, so in low memory round order saves disk reads as well as idle time.
+We expected to also move prefetching to round boundaries and release finished windows, but measurement showed neither saves anything (\cref{sec:lowmem}), so round order alone is the low-memory mechanism.
 
 \subsection{Per-chunk KV cache state}
 \label{sec:kvstate}
@@ -118,7 +119,7 @@ Early reservation is only equivalent to sequential order when no later token is 
 \paragraph{Checking it.}
 Correct output does not prove the table is used: a device might read stale context that happens to be right.
 A test hook (\code{PRIMA\_TEST\_SCRAMBLE}) corrupts the KV position and discards the graph after every message, so output is right only if state comes from the table.
-With the restore step removed, the hook gives wrong output; with it in place, output matched on every test ring with the hook on every rank.
+With the restore step removed, the hook gives wrong output; with it in place, output matched on every test ring with the hook on every rank (\cref{sec:correct}).
 
 \subsection{Protocol}
 \label{sec:protocol}
@@ -150,8 +151,8 @@ If no message arrives within \code{PRIMA\_RECV\_TIMEOUT} seconds, rank~0 stops a
 \subsection{Implementation}
 \label{sec:impl}
 
-The engine is about 1,000 added lines in \code{src/llama.cpp}, built in seven pull requests that each left \code{main} working (\cref{tab:steps}).
-Steps meant to change no behaviour (A2, A3, A4.1) had to reproduce unmodified prima.cpp's output and stage-timing records on five laptop rings covering the protocol's edge cases (\cref{sec:results}), so each regression surfaced at the step that caused it.
+The engine is about 1,080 added lines in \code{src/llama.cpp}, built in eight pull requests that each left \code{main} working (\cref{tab:steps}); low-memory support (A5) needed only measurement.
+Steps meant to change no behaviour (A2, A3, A4.1) had to reproduce unmodified prima.cpp's output and stage-timing records on five laptop rings covering the protocol's edge cases (\cref{sec:correct}), so each regression surfaced at the step that caused it.
 Design, tests and results for each step are in the repository's design document and implementation plan.
 
 \begin{table}[t]
@@ -168,8 +169,9 @@ A3   & Chunk table and message-driven loop on workers; scramble hook & 279 / 12 
 A4.0 & Fix: prototype misjudged rings like $(2,6,2)$ as one round & 13 / 3 \\
 A4.1 & Chunk table and message-driven loop on rank~0, today's order & 419 / 32 \\
 A4.2 & Send rule for any ring, depth, fallback, timeout; prototype removed & 251 / 252 \\
+A5   & Per-stage disk reads and major page faults in stage timing & 65 / 2 \\
 \midrule
-     & Net change to \code{src/llama.cpp} & 1,016 / 11 \\
+     & Net change to \code{src/llama.cpp} & 1,079 / 11 \\
 \bottomrule
 \end{tabular}
 \caption{The engine by pull request.}
