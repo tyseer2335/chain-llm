@@ -1,0 +1,58 @@
+\section{Infrastructure}
+\label{sec:infra}
+
+We had no shared home cluster, and timing on one laptop is meaningless because devices sharing a processor slow each other down.
+So we built a simulated home cluster that anyone on the team can rebuild, and that records every run.
+At about 9,500 lines it is most of what we wrote (\cref{tab:infra-size}).
+
+\paragraph{Simulated home devices.}
+Each ring node is an EC2 instance running one container image, \code{prima-node}, built once per code version~\citep{merkel2014docker}.
+A \emph{profile} gives each node a memory limit (swap off, page cache counted, so low limits force weights to stream from disk), a CPU limit, a disk read limit, and a delay and bandwidth cap on ring traffic only, via \code{tc}/NetEm~\citep{hemminger2005netem}.
+Our default, \code{hetero-4}, models prima.cpp's home cluster: a ``desktop'' (6\,GB, 2 CPUs, 400\,MB/s), two ``laptops'' (5 and 3\,GB, 2 CPUs, 250 and 200\,MB/s) and a ``phone'' (1\,GB, 1 CPU, 125\,MB/s), on links of 3--7\,ms and 320--610\,Mbit/s from that paper's Wi-Fi measurements.
+\code{lowmem} gives the same nodes 0.75--1.5\,GB.
+The cheap instance types throttle sustained CPU, one reason we repeat runs.
+
+\paragraph{Infrastructure as code.}
+Terraform~\citep{terraform} creates everything: a per-account bootstrap (state bucket, model library, budget alert) and one module for a whole environment (isolated VPC with no inbound access, ring nodes, results bucket, database).
+Development and production use the same module and profile. Development uses self-stopping spot instances and a database container; production uses on-demand instances and managed Postgres, backed up nightly outside the environment and restored on rebuild.
+Each member has a development environment in their own AWS account and reaches production by assuming a role, so no keys are shared; nodes have no SSH or open ports, only AWS Systems Manager~\citep{awsssm}.
+One tool, \code{./penv}, wraps it all.
+
+\paragraph{CI.}
+Every push builds the image and runs a real three-node ring in Docker, checking every node did its share.
+Other jobs lint all shell scripts, check and validate Terraform, and run the pipeline's 26 Python unit tests and shell tests against real log fixtures.
+Pull requests show the planned production changes; production changes only by a manual deploy.
+
+\paragraph{Ring-wide stage timing.}
+With \code{PRIMA\_STAGE\_TIMING=1}, rank~0 attaches a timing record to the activations it sends; each device appends its own (rank, chunk, sub-graph; setup, wait, compute and prefetch time; wall-clock receive and send) and forwards them.
+One log on rank~0 thus holds every stage on every device, with no worker logs to collect, and nothing extra is sent when off.
+A summary tool reports busy time per device and link, the bottleneck and the ceiling $\sum_d b_d/\max_d b_d$, which let us check the cost model before building the pipeline.
+Link times depend on clock sync and, once chunks overlap, include queueing.
+
+\paragraph{Results pipeline.}
+Each run's log goes to the results bucket; a pipeline parses, validates and deduplicates it into Postgres (runs, device profiles, models, prompts) with curated views (TTFT by prompt length, speedup, correctness, bottleneck) that feed our tables.
+Loads are idempotent, and invalid runs go to a rejected-runs table with the reason.
+Prompts come from synthetic, ShareGPT and LongBench sets, 128 to 16K tokens.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{@{}lp{8.4cm}rr@{}}
+\toprule
+Component & Contents & Files & Lines \\
+\midrule
+Terraform & Bootstrap, environment and cluster modules, profiles & 39 & 2,054 \\
+Node scripts & Ring start-up, limits, network shaping, idle shutdown, backups & 16 & 588 \\
+Local sandbox & Laptop ring and CI ring check & 4 & 497 \\
+\code{./penv} & One command for every environment & 1 & 947 \\
+Data pipeline & Parser, ingest, stage summary, SQL schema and views & 13 & 1,702 \\
+Pipeline tests & Unit, load and run tests, log fixtures & 22 & 1,622 \\
+CI and image & Four workflows, Dockerfile & 5 & 429 \\
+Design docs & Infrastructure and pipelining design and plans & 9 & 1,638 \\
+\midrule
+Engine & \code{src/llama.cpp} (\cref{tab:steps}) & 1 & 1,016 \\
+\bottomrule
+\end{tabular}
+\caption{Lines we added since the fork, by component (122 files, about 11,200 lines including the README).}
+\label{tab:infra-size}
+\end{table}

@@ -1,0 +1,52 @@
+\section{Introduction}
+\label{sec:intro}
+
+Running a language model at home keeps data private, works offline and costs nothing per token, but a 4-bit 70B model needs about 40\,GB, more than any one consumer device has.
+exo~\citep{exo2025}, distributed-llama~\citep{tadych2025distributedllama} and prima.cpp~\citep{li2026primacpp} instead pool several home devices.
+prima.cpp goes furthest: it splits layers across a \emph{ring} of heterogeneous devices, streams weights from disk with \code{mmap} when they do not fit in memory, and runs a 70B model at 674\,ms per token on four consumer devices.
+
+Per-token speed is half the experience. Before the first token, the whole prompt must be processed, and assistant prompts are long.
+On our simulated four-device cluster, an 833-token prompt took 200--214\,s before generation began; each token after that took under half a second.
+The cause is that prima.cpp sends a prompt chunk around the ring only after the previous chunk returns, so one device works while the rest wait (\cref{fig:timeline}).
+This is deliberate. When a model does not fit in memory, each device runs several \emph{layer windows} per chunk, and naive overlap would make devices load several windows at once and thrash the disk.
+
+We present \emph{prima-batched}, which pipelines the prompt through the ring. Our contributions:
+\begin{itemize}
+  \item \textbf{Round order}, an exact pipelined schedule for multi-round rings: every chunk passes round $r$ before any enters round $r{+}1$. Each device sees chunks in the usual order and needs one layer window at a time (\cref{sec:roundorder}).
+  \item \textbf{Per-chunk KV cache state.} Overlapping chunks across rounds silently corrupts llama.cpp's KV cache; we show the failure and fix it with a chunk table that restores each chunk's KV slot every round, keeping the output bit-for-bit identical (\cref{sec:kvstate}).
+  \item \textbf{A protocol with no scheduler on the workers}: tagged messages and a send rule on the master only (\cref{sec:protocol}).
+  \item \textbf{A cost model} bounding the speedup by total over bottleneck device time, which predicted our first cluster measurement within a few percent (\cref{sec:cost}).
+  \item \textbf{Infrastructure} for repeatable measurement on simulated home hardware, including ring-wide stage timing: about 9,500 of the 11,200 lines we wrote (\cref{sec:infra}).
+\end{itemize}
+On Llama-3.1-8B, pipelining cut prompt time by 1.41--1.46$\times$ with identical output, with only two chunks (\cref{sec:experiments}).
+\todo{prod headline result.}
+Rings whose weights must stream from disk are in progress (\cref{sec:future}).
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=0.62cm,y=0.5cm,
+  box/.style={draw,minimum height=0.42cm,inner sep=0,font=\scriptsize,anchor=south west}]
+  \node[font=\small\bfseries] at (4.5,3.9) {Today: one chunk at a time};
+  \foreach \d/\n in {0/A,1/B,2/C} { \node[font=\scriptsize,anchor=east] at (-0.1,2.2-\d+0.2) {Dev \n}; }
+  \foreach \c/\t in {1/0,2/3,3/6} {
+    \foreach \d in {0,1,2} {
+      \pgfmathsetmacro{\x}{\t+\d}
+      \node[box,fill=blue!15,minimum width=0.62cm] at (\x,2.2-\d) {c\c};
+    }
+  }
+  \draw[-{Latex}] (0,-1.0) -- (9.4,-1.0) node[right,font=\scriptsize]{time};
+  \begin{scope}[xshift=7.2cm]
+  \node[font=\small\bfseries] at (2.5,3.9) {Pipelined};
+  \foreach \d/\n in {0/A,1/B,2/C} { \node[font=\scriptsize,anchor=east] at (-0.1,2.2-\d+0.2) {Dev \n}; }
+  \foreach \c in {1,2,3} {
+    \foreach \d in {0,1,2} {
+      \pgfmathsetmacro{\x}{\c-1+\d}
+      \node[box,fill=orange!25,minimum width=0.62cm] at (\x,2.2-\d) {c\c};
+    }
+  }
+  \draw[-{Latex}] (0,-1.0) -- (5.4,-1.0) node[right,font=\scriptsize]{time};
+  \end{scope}
+\end{tikzpicture}
+\caption{Three chunks on a three-device ring. Pipelined, a device starts chunk $c{+}1$ as soon as it finishes chunk $c$, still in the same order, so the output is unchanged.}
+\label{fig:timeline}
+\end{figure}

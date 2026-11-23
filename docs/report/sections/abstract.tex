@@ -1,0 +1,10 @@
+\begin{abstract}
+prima.cpp runs 30--70B language models on a ring of home devices by splitting the model's layers across them~\citep{li2026primacpp}.
+Its time to first token is long because the prompt goes around the ring one chunk at a time, so only one device works at any moment.
+We present \emph{prima-batched}, which lets devices work on different chunks of the same prompt at once, with output unchanged.
+Overlapping chunks naively silently corrupts the output, because llama.cpp keeps each chunk's KV cache position in shared state that later chunks overwrite.
+Our protocol fixes this with a per-chunk table on every device, tags every message with its chunk and round, and sends in \emph{round order} so that rings needing several passes per chunk can also be pipelined.
+On a simulated four-device home cluster running Llama-3.1-8B, prompt time fell 1.41$\times$ on a one-round layer split and 1.46$\times$ on a two-round split, with identical output, on a prompt of only two chunks.
+\todo{prod results across prompt lengths and chunk sizes; low-memory result once A5 lands.}
+We also built the infrastructure that makes these measurements repeatable: resource-limited containers that mimic home devices, Terraform-managed clusters, CI that runs a real ring, ring-wide stage timing, and a tested pipeline from run logs to a results database.
+\end{abstract}
