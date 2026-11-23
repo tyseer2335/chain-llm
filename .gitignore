@@ -37,6 +37,12 @@ nppBackup
 
 gcovr-report/
 lcov-report/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+# the profiler's output check (pipeline/profiling); large and machine-specific
+pipeline/profiling/results/*/outputs.json
 
 # Build Artifacts
 

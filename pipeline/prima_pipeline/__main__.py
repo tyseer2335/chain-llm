@@ -53,7 +53,7 @@ def main(argv=None):
             print("no stage timings in this log (run with PRIMA_STAGE_TIMING=1)", file=sys.stderr)
             return 1
         print(json.dumps(summary, indent=2) if args.json else stages.render(summary))
-    elif args.command == "prompts":
+    else:  # prompts (argparse allows nothing else)
         lengths = [int(n) for n in args.lengths.split(",")] if args.lengths else None
         report = {}
         if args.dataset == "synthetic":

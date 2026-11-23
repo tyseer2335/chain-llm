@@ -49,12 +49,17 @@ def prompt_stages(stages, prompt_tokens=None):
     return out
 
 
-def summarize(text):
-    """Return the summary as a dict, or None if the log has no stage timings."""
+def summarize(text, log=None):
+    """Return the summary as a dict, or None if the log has no stage timings.
+
+    `log` is parse_log.parse(text), for a caller that has already parsed it (runs.build
+    does), so the log isn't parsed twice.
+    """
     stages = parse_log.parse_stage_timings(text)
     if not stages:
         return None
-    log = parse_log.parse(text)
+    if log is None:
+        log = parse_log.parse(text)
     pipelined = PIPELINE_ON.search(text) is not None
     stages = prompt_stages(stages, log["prompt_tokens"])
 
@@ -129,10 +134,12 @@ def render(summary):
             "Compare its prompt time with a run without pipelining instead.",
         ]
     else:
+        def times(ceiling):  # None when nothing took any time
+            return "unknown" if ceiling is None else f"{ceiling}x"
         lines += [
             "",
             f'bottleneck: {s["bottleneck"]}',
-            f'best possible pipeline speedup: {s["ceiling"]}x '
-            f'({s["ceiling_devices_only"]}x counting devices only)',
+            f'best possible pipeline speedup: {times(s["ceiling"])} '
+            f'({times(s["ceiling_devices_only"])} counting devices only)',
         ]
     return "\n".join(lines)

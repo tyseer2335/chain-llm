@@ -129,7 +129,7 @@ def build(folder, env_default, known_prompts):
         flags.append("cold_cache")  # page cache emptied before the run (COLD=1)
 
     # per-device prompt totals from the stage timing records (PRIMA_STAGE_TIMING=1)
-    stage_summary = stages.summarize(text)
+    stage_summary = stages.summarize(text, log)
     stage_devices = stage_summary["devices"] if stage_summary else {}
 
     out.model = {"model_id": model_id, **log["model"]}

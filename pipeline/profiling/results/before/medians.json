@@ -1,0 +1,7 @@
+{
+  "1_parse_log.parse": 3.93,
+  "2_stages.summarize": 14.31,
+  "3_runs.build": 18.66,
+  "4_ingest.ingest": 312.58,
+  "5_prompts.sharegpt": 693.91
+}

@@ -9,8 +9,14 @@ run is usable is clean.py's job.
 import hashlib
 import re
 
+# Patterns that start with "\n" match at the start of a line, and are run on "\n" + text
+# so the first line counts too. They scan the whole log, which a long prompt with
+# PRIMA_STAGE_TIMING=1 makes about 1 MB, mostly stage lines. "^" with re.M would make
+# the regex engine try a match at every character; a literal first character lets it
+# jump between candidate lines, about 10 times faster (pipeline/profiling/README.md).
+
 # src/llama.cpp, llm_load_print_meta: "llm_load_print_meta: n_layer          = 32"
-META = re.compile(r"^llm_load_print_meta: (\S.*?)\s*= (.*?)\s*$", re.M)
+META = re.compile(r"\nllm_load_print_meta: (\S.*?)\s*= (.*?)\s*$", re.M)
 
 # src/llama.cpp, llama_perf_context_print
 LOAD = re.compile(r"llama_perf_context_print:\s+load time =\s*([\d.]+) ms")
@@ -41,10 +47,10 @@ WINDOW = re.compile(r"^Using window size: (\d+), GPU layers: (\d+)", re.M)
 # prints one block per solve: when it drops weak devices ("Remove device ... (rank N)")
 # it solves again for the survivors, numbered 0.. in rank order. Only the last block counts.
 ALLOCATION = "----- Allocation Strategy (by HiGHS) -----"
-REMOVED = re.compile(r"^Remove device \S+ \(rank (\d+)\)", re.M)
+REMOVED = re.compile(r"\nRemove device \S+ \(rank (\d+)\)")
 HALDA_K = re.compile(r"^\s+- k = (\d+)", re.M)
 HALDA_DEVICE = re.compile(
-    r"^\s+- Device Index\s+: (\d+)\n"
+    r"\n\s+- Device Index\s+: (\d+)\n"
     r"\s+- Assignment Set : \S+\n"
     r"\s+- N Layer Window : (\d+)\n"
     r"\s+- N GPU Layers\s+: (\d+)",
@@ -53,14 +59,15 @@ HALDA_DEVICE = re.compile(
 
 # src/llama.cpp, llama_perf_context_print (only with PRIMA_STAGE_TIMING=1 on rank 0):
 # "stage_timing: decode=1 chunk=0 rank=1 sub=0 n_tokens=256 prep_us=3600 wait_us=6959 ..."
-STAGE = re.compile(r"^stage_timing: (.*)$", re.M)
+STAGE = re.compile(r"\nstage_timing: (.*)")
 
 PARAM_UNITS = {"K": 1e3, "M": 1e6, "B": 1e9, "T": 1e12}
 
 
 def parse(text):
     """Return everything we can read from one rank0.log."""
-    meta = {k.strip(): v for k, v in META.findall(text)}
+    lined = "\n" + text  # for the patterns that start with "\n"
+    meta = {k.strip(): v for k, v in META.findall(lined)}
     out = {
         "model": parse_model(meta),
         "load_ms": first_float(LOAD, text),
@@ -92,10 +99,10 @@ def parse(text):
     if ALLOCATION in text:
         final = text.rsplit(ALLOCATION, 1)[1]
         out["rounds"] = first_int(HALDA_K, final)
-        removed = {int(r) for r in REMOVED.findall(text)}
-        world = out["world"] or len(out["devices"]) or len(HALDA_DEVICE.findall(text))
+        removed = {int(r) for r in REMOVED.findall(lined)}
+        world = out["world"] or len(out["devices"]) or len(HALDA_DEVICE.findall(lined))
         kept = [r for r in range(world) if r not in removed]
-        for i, w, g in HALDA_DEVICE.findall(final):
+        for i, w, g in HALDA_DEVICE.findall("\n" + final):
             if int(i) < len(kept):
                 out["halda"][kept[int(i)]] = (int(w), int(g))
         for r in removed:
@@ -164,7 +171,7 @@ def parse_stage_timings(text):
     record them.
     """
     stages = []
-    for line in STAGE.findall(text):
+    for line in STAGE.findall("\n" + text):
         try:
             stages.append({k: int(v) for k, v in (kv.split("=") for kv in line.split())})
         except ValueError:

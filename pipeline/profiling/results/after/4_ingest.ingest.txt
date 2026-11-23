@@ -1,0 +1,44 @@
+== 4_ingest.ingest: median 209.5 ms (min 207.0, max 215.0, 5 runs)
+
+-- by own time (tottime)
+         1679871 function calls (1679543 primitive calls) in 0.385 seconds
+
+   Ordered by: internal time
+   List reduced from 183 to 12 due to restriction <12>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+      162    0.087    0.001    0.189    0.001 parse_log.py:165(parse_stage_timings)
+   531975    0.051    0.000    0.051    0.000 {method 'split' of 'str' objects}
+   526400    0.042    0.000    0.083    0.000 parse_log.py:176(<genexpr>)
+      162    0.041    0.000    0.253    0.002 stages.py:52(summarize)
+     2181    0.033    0.000    0.033    0.000 {method 'search' of 're.Pattern' objects}
+   224418    0.015    0.000    0.015    0.000 {method 'get' of 'dict' objects}
+      628    0.013    0.000    0.013    0.000 {method 'findall' of 're.Pattern' objects}
+      240    0.008    0.000    0.008    0.000 {method 'splitlines' of 'str' objects}
+      200    0.008    0.000    0.362    0.002 runs.py:62(build)
+      410    0.006    0.000    0.008    0.000 {built-in method _io.open}
+    77151    0.006    0.000    0.006    0.000 {method 'startswith' of 'str' objects}
+      811    0.005    0.000    0.005    0.000 {method 'writerow' of '_csv.writer' objects}
+
+
+-- by cumulative time
+         1679871 function calls (1679543 primitive calls) in 0.385 seconds
+
+   Ordered by: cumulative time
+   List reduced from 183 to 12 due to restriction <12>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.000    0.000    0.385    0.385 profile_pipeline.py:194(<lambda>)
+        1    0.001    0.001    0.384    0.384 ingest.py:53(ingest)
+      200    0.008    0.000    0.362    0.002 runs.py:62(build)
+      162    0.041    0.000    0.253    0.002 stages.py:52(summarize)
+      162    0.087    0.001    0.189    0.001 parse_log.py:165(parse_stage_timings)
+   526400    0.042    0.000    0.083    0.000 parse_log.py:176(<genexpr>)
+      200    0.004    0.000    0.071    0.000 parse_log.py:67(parse)
+   531975    0.051    0.000    0.051    0.000 {method 'split' of 'str' objects}
+     2181    0.033    0.000    0.033    0.000 {method 'search' of 're.Pattern' objects}
+      200    0.003    0.000    0.025    0.000 parse_log.py:138(parse_device_table)
+        6    0.003    0.001    0.018    0.003 ingest.py:145(write)
+   224418    0.015    0.000    0.015    0.000 {method 'get' of 'dict' objects}
+
+
