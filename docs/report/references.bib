@@ -1,0 +1,517 @@
+% References for the CSC490 final report (prima-batched).
+% Grouped by the report section they mainly support. See citations.md for
+% what each one is for and how much it has been checked.
+
+% ---------------------------------------------------------------------------
+% 1. The system we build on
+% ---------------------------------------------------------------------------
+
+@inproceedings{li2026primacpp,
+  title     = {Prima.cpp: Fast 30-70B {LLM} Inference on Heterogeneous and Low-Resource Home Clusters},
+  author    = {Li, Zonghang and Li, Tao and Feng, Wenjiao and Xiao, Rongxing and She, Jianshu and Huang, Hong and Guizani, Mohsen and Yu, Hongfang and Ho, Qirong and Xiang, Wei and Liu, Xue},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2026},
+  note      = {arXiv:2504.08791},
+  url       = {https://openreview.net/forum?id=h0LjpOG1jq}
+}
+
+@misc{gerganov2023llamacpp,
+  title        = {llama.cpp: {LLM} inference in {C/C++}},
+  author       = {Gerganov, Georgi},
+  year         = {2023},
+  howpublished = {\url{https://github.com/ggml-org/llama.cpp}}
+}
+
+@misc{gerganov2023ggml,
+  title        = {ggml: Tensor library for machine learning},
+  author       = {Gerganov, Georgi},
+  year         = {2023},
+  howpublished = {\url{https://github.com/ggml-org/ggml}}
+}
+
+@article{li2025tpillm,
+  title   = {{TPI-LLM}: Serving 70B-scale {LLMs} Efficiently on Low-resource Mobile Devices},
+  author  = {Li, Zonghang and Feng, Wenjiao and Guizani, Mohsen and Yu, Hongfang},
+  journal = {IEEE Transactions on Services Computing},
+  year    = {2025}
+}
+
+@article{huangfu2018highs,
+  title   = {Parallelizing the dual revised simplex method},
+  author  = {Huangfu, Qi and Hall, J. A. Julian},
+  journal = {Mathematical Programming Computation},
+  volume  = {10},
+  number  = {1},
+  pages   = {119--142},
+  year    = {2018}
+}
+
+@book{hintjens2013zeromq,
+  title     = {{ZeroMQ}: Messaging for Many Applications},
+  author    = {Hintjens, Pieter},
+  publisher = {O'Reilly Media},
+  year      = {2013},
+  isbn      = {9781449334437}
+}
+
+% ---------------------------------------------------------------------------
+% 2. Related work: LLM inference across edge / home devices
+% ---------------------------------------------------------------------------
+
+@inproceedings{ye2025jupiter,
+  title     = {Jupiter: Fast and Resource-Efficient Collaborative Inference of Generative {LLMs} on Edge Devices},
+  author    = {Ye, Shengyuan and Ouyang, Bei and Zeng, Liekang and Qian, Tianyi and Chu, Xiaowen and Tang, Jian and Chen, Xu},
+  booktitle = {IEEE INFOCOM 2025 - IEEE Conference on Computer Communications},
+  year      = {2025},
+  doi       = {10.1109/INFOCOM55648.2025.11044734},
+  note      = {arXiv:2504.08242}
+}
+
+@inproceedings{ye2024galaxy,
+  title     = {Galaxy: A Resource-Efficient Collaborative Edge {AI} System for In-situ Transformer Inference},
+  author    = {Ye, Shengyuan and Du, Jiangsu and Zeng, Liekang and Ou, Wenzhong and Chu, Xiaowen and Lu, Yutong and Chen, Xu},
+  booktitle = {IEEE INFOCOM 2024 - IEEE Conference on Computer Communications},
+  pages     = {1001--1010},
+  year      = {2024}
+}
+
+@inproceedings{hu2022pipeedge,
+  title     = {{PipeEdge}: Pipeline Parallelism for Large-Scale Model Inference on Heterogeneous Edge Devices},
+  author    = {Hu, Yang and Imes, Connor and Zhao, Xuanang and Kundu, Souvik and Beerel, Peter A. and Crago, Stephen P. and Walters, John Paul},
+  booktitle = {25th Euromicro Conference on Digital System Design (DSD)},
+  year      = {2022},
+  note      = {arXiv:2110.14895},
+  doi       = {10.1109/DSD57027.2022.00048}
+}
+
+@article{zhang2024edgeshard,
+  title   = {{EdgeShard}: Efficient {LLM} Inference via Collaborative Edge Computing},
+  author  = {Zhang, Mingjin and Shen, Xiaoming and Cao, Jiannong and Cui, Zeyang and Jiang, Shan},
+  journal = {IEEE Internet of Things Journal},
+  year    = {2024},
+  note    = {arXiv:2405.14371}
+}
+
+@misc{zhao2023lingualinked,
+  title  = {{LinguaLinked}: A Distributed Large Language Model Inference System for Mobile Devices},
+  author = {Zhao, Junchen and Song, Yurun and Liu, Simeng and Harris, Ian G. and Jyothi, Sangeetha Abdu},
+  year   = {2023},
+  note   = {arXiv:2312.00388}
+}
+
+@inproceedings{zhao2024hetegen,
+  title     = {{HeteGen}: Efficient Heterogeneous Parallel Inference for Large Language Models on Resource-Constrained Devices},
+  author    = {Zhao, Xuanlei and Jia, Bin and Zhou, Haotian and Liu, Ziming and Cheng, Shenggan and You, Yang},
+  booktitle = {Proceedings of Machine Learning and Systems (MLSys)},
+  volume    = {6},
+  pages     = {162--172},
+  year      = {2024}
+}
+
+@inproceedings{lee2024autonomous,
+  title     = {An Autonomous Parallelization of Transformer Model Inference on Heterogeneous Edge Devices},
+  author    = {Lee, Juhyeon and Bahk, Insung and Kim, Hoseung and Jeong, Sinjin and Lee, Suyeon and Min, Donghyun},
+  booktitle = {Proceedings of the 38th ACM International Conference on Supercomputing (ICS)},
+  pages     = {50--61},
+  year      = {2024}
+}
+
+@misc{macario2025mdillm,
+  title  = {Model-Distributed Inference for Large Language Models at the Edge},
+  author = {Macario, Davide and Seferoglu, Hulya and Koyuncu, Erdem},
+  year   = {2025},
+  note   = {arXiv:2505.18164}
+}
+
+@misc{sun2025loip,
+  title  = {{LOIP}: Collaborative Lossless {LLM} Inference Serving with Offloading-based Pipeline Parallelism on Edge Devices},
+  author = {Sun, Mingyu and Zhang, Xiao and Qu, Shen and Li, Yan and Xiao, Mengbai and Zheng, Yanwei and Yuan, Yuan and Yu, Dongxiao},
+  year   = {2025},
+  note   = {arXiv:2512.21835}
+}
+
+@inproceedings{borzunov2023petals,
+  title     = {Petals: Collaborative Inference and Fine-tuning of Large Models},
+  author    = {Borzunov, Alexander and Baranchuk, Dmitry and Dettmers, Tim and Ryabinin, Max and Belkada, Younes and Chumachenko, Artem and Samygin, Pavel and Raffel, Colin},
+  booktitle = {Proceedings of the 61st Annual Meeting of the Association for Computational Linguistics (Volume 3: System Demonstrations)},
+  year      = {2023},
+  note      = {arXiv:2209.01188}
+}
+
+% Industry / open-source systems
+@misc{exo2025,
+  title        = {exo: Run your own {AI} cluster at home with everyday devices},
+  author       = {{Exo Labs}},
+  year         = {2025},
+  howpublished = {\url{https://github.com/exo-explore/exo}}
+}
+
+@misc{tadych2025distributedllama,
+  title        = {Distributed Llama},
+  author       = {Tadych, Bart{\l}omiej},
+  year         = {2025},
+  howpublished = {\url{https://github.com/b4rtaz/distributed-llama}}
+}
+
+@misc{li2023airllm,
+  title        = {{AirLLM}: scaling large language models on low-end commodity computers},
+  author       = {Li, Gavin},
+  year         = {2023},
+  howpublished = {\url{https://github.com/lyogavin/airllm}}
+}
+
+@misc{ktransformers2025,
+  title        = {{KTransformers}: A Flexible Framework for Experiencing Cutting-edge {LLM} Inference Optimizations},
+  author       = {{kvcache-ai}},
+  year         = {2025},
+  howpublished = {\url{https://github.com/kvcache-ai/ktransformers}}
+}
+
+@misc{mlcllm2025,
+  title        = {{MLC-LLM}: Universal {LLM} Deployment Engine with {ML} Compilation},
+  author       = {{MLC team}},
+  year         = {2025},
+  howpublished = {\url{https://github.com/mlc-ai/mlc-llm}}
+}
+
+@misc{ollama2025,
+  title        = {Ollama},
+  author       = {{Ollama}},
+  year         = {2025},
+  howpublished = {\url{https://github.com/ollama/ollama}}
+}
+
+% ---------------------------------------------------------------------------
+% 3. Related work: running models larger than memory (offload, mmap, flash)
+% ---------------------------------------------------------------------------
+
+@inproceedings{sheng2023flexgen,
+  title     = {{FlexGen}: High-Throughput Generative Inference of Large Language Models with a Single {GPU}},
+  author    = {Sheng, Ying and Zheng, Lianmin and Yuan, Binhang and Li, Zhuohan and Ryabinin, Max and Chen, Beidi and Liang, Percy and R{\'e}, Christopher and Stoica, Ion and Zhang, Ce},
+  booktitle = {Proceedings of the 40th International Conference on Machine Learning (ICML)},
+  series    = {PMLR},
+  volume    = {202},
+  pages     = {31094--31116},
+  year      = {2023},
+  note      = {arXiv:2303.06865}
+}
+
+@inproceedings{alizadeh2024flash,
+  title     = {{LLM} in a flash: Efficient Large Language Model Inference with Limited Memory},
+  author    = {Alizadeh, Keivan and Mirzadeh, Iman and Belenko, Dmitry and Khatamifard, Karen and Cho, Minsik and del Mundo, Carlo C. and Rastegari, Mohammad and Farajtabar, Mehrdad},
+  booktitle = {Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (ACL)},
+  year      = {2024},
+  note      = {arXiv:2312.11514}
+}
+
+@inproceedings{song2024powerinfer,
+  title     = {{PowerInfer}: Fast Large Language Model Serving with a Consumer-grade {GPU}},
+  author    = {Song, Yixin and Mi, Zeyu and Xie, Haotong and Chen, Haibo},
+  booktitle = {Proceedings of the 30th ACM Symposium on Operating Systems Principles (SOSP)},
+  year      = {2024},
+  doi       = {10.1145/3694715.3695964}
+}
+
+% ---------------------------------------------------------------------------
+% 4. Related work: pipeline parallelism, including splitting a sequence
+% ---------------------------------------------------------------------------
+
+@inproceedings{huang2019gpipe,
+  title     = {{GPipe}: Efficient Training of Giant Neural Networks using Pipeline Parallelism},
+  author    = {Huang, Yanping and Cheng, Youlong and Bapna, Ankur and Firat, Orhan and Chen, Mia Xu and Chen, Dehao and Lee, HyoukJoong and Ngiam, Jiquan and Le, Quoc V. and Wu, Yonghui and Chen, Zhifeng},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year      = {2019}
+}
+
+@inproceedings{narayanan2019pipedream,
+  title     = {{PipeDream}: Generalized Pipeline Parallelism for {DNN} Training},
+  author    = {Narayanan, Deepak and Harlap, Aaron and Phanishayee, Amar and Seshadri, Vivek and Devanur, Nikhil R. and Ganger, Gregory R. and Gibbons, Phillip B. and Zaharia, Matei},
+  booktitle = {Proceedings of the 27th ACM Symposium on Operating Systems Principles (SOSP)},
+  year      = {2019},
+  doi       = {10.1145/3341301.3359646}
+}
+
+@misc{shoeybi2019megatron,
+  title  = {Megatron-{LM}: Training Multi-Billion Parameter Language Models Using Model Parallelism},
+  author = {Shoeybi, Mohammad and Patwary, Mostofa and Puri, Raul and LeGresley, Patrick and Casper, Jared and Catanzaro, Bryan},
+  year   = {2019},
+  note   = {arXiv:1909.08053}
+}
+
+@inproceedings{narayanan2021megatron,
+  title     = {Efficient Large-Scale Language Model Training on {GPU} Clusters Using {Megatron-LM}},
+  author    = {Narayanan, Deepak and Shoeybi, Mohammad and Casper, Jared and LeGresley, Patrick and Patwary, Mostofa and Korthikanti, Vijay and Vainbrand, Dmitri and Kashinkunti, Prethvi and Bernauer, Julie and Catanzaro, Bryan and Phanishayee, Amar and Zaharia, Matei},
+  booktitle = {Proceedings of the International Conference for High Performance Computing, Networking, Storage and Analysis (SC)},
+  year      = {2021},
+  doi       = {10.1145/3458817.3476209}
+}
+
+@inproceedings{li2021terapipe,
+  title     = {{TeraPipe}: Token-Level Pipeline Parallelism for Training Large-Scale Language Models},
+  author    = {Li, Zhuohan and Zhuang, Siyuan and Guo, Shiyuan and Zhuo, Danyang and Zhang, Hao and Song, Dawn and Stoica, Ion},
+  booktitle = {International Conference on Machine Learning (ICML)},
+  year      = {2021},
+  note      = {arXiv:2102.07988}
+}
+
+@inproceedings{aminabadi2022deepspeed,
+  title     = {{DeepSpeed-Inference}: Enabling Efficient Inference of Transformer Models at Unprecedented Scale},
+  author    = {Aminabadi, Reza Yazdani and Rajbhandari, Samyam and Awan, Ammar Ahmad and Li, Cheng and Li, Du and Zheng, Elton and Ruwase, Olatunji and Smith, Shaden and Zhang, Minjia and Rasley, Jeff and He, Yuxiong},
+  booktitle = {Proceedings of the International Conference for High Performance Computing, Networking, Storage and Analysis (SC)},
+  year      = {2022},
+  doi       = {10.1109/SC41404.2022.00051}
+}
+
+% ---------------------------------------------------------------------------
+% 5. Related work: prefill, chunked prefill and time-to-first-token
+% ---------------------------------------------------------------------------
+
+@misc{agrawal2023sarathi,
+  title  = {{SARATHI}: Efficient {LLM} Inference by Piggybacking Decodes with Chunked Prefills},
+  author = {Agrawal, Amey and Panwar, Ashish and Mohan, Jayashree and Kwatra, Nipun and Gulavani, Bhargav S. and Ramjee, Ramachandran},
+  year   = {2023},
+  note   = {arXiv:2308.16369}
+}
+
+@inproceedings{agrawal2024sarathiserve,
+  title     = {Taming Throughput-Latency Tradeoff in {LLM} Inference with {Sarathi-Serve}},
+  author    = {Agrawal, Amey and Kedia, Nitin and Panwar, Ashish and Mohan, Jayashree and Kwatra, Nipun and Gulavani, Bhargav S. and Tumanov, Alexey and Ramjee, Ramachandran},
+  booktitle = {18th USENIX Symposium on Operating Systems Design and Implementation (OSDI)},
+  year      = {2024},
+  note      = {arXiv:2403.02310}
+}
+
+@inproceedings{zhong2024distserve,
+  title     = {{DistServe}: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving},
+  author    = {Zhong, Yinmin and Liu, Shengyu and Chen, Junda and Hu, Jianbo and Zhu, Yibo and Liu, Xuanzhe and Jin, Xin and Zhang, Hao},
+  booktitle = {18th USENIX Symposium on Operating Systems Design and Implementation (OSDI)},
+  year      = {2024},
+  note      = {arXiv:2401.09670}
+}
+
+@inproceedings{patel2024splitwise,
+  title     = {Splitwise: Efficient Generative {LLM} Inference Using Phase Splitting},
+  author    = {Patel, Pratyush and Choukse, Esha and Zhang, Chaojie and Shah, Aashaka and Goiri, {\'I}{\~n}igo and Maleki, Saeed and Bianchini, Ricardo},
+  booktitle = {ACM/IEEE 51st Annual International Symposium on Computer Architecture (ISCA)},
+  year      = {2024},
+  doi       = {10.1109/ISCA59077.2024.00019}
+}
+
+@inproceedings{kwon2023vllm,
+  title     = {Efficient Memory Management for Large Language Model Serving with {PagedAttention}},
+  author    = {Kwon, Woosuk and Li, Zhuohan and Zhuang, Siyuan and Sheng, Ying and Zheng, Lianmin and Yu, Cody Hao and Gonzalez, Joseph E. and Zhang, Hao and Stoica, Ion},
+  booktitle = {Proceedings of the 29th ACM Symposium on Operating Systems Principles (SOSP)},
+  year      = {2023},
+  doi       = {10.1145/3600006.3613165}
+}
+
+@inproceedings{yu2022orca,
+  title     = {Orca: A Distributed Serving System for Transformer-Based Generative Models},
+  author    = {Yu, Gyeong-In and Jeong, Joo Seong and Kim, Geon-Woo and Kim, Soojeong and Chun, Byung-Gon},
+  booktitle = {16th USENIX Symposium on Operating Systems Design and Implementation (OSDI)},
+  year      = {2022}
+}
+
+@inproceedings{yang2025contextparallel,
+  title     = {Context Parallelism for Scalable Million-Token Inference},
+  author    = {Yang, Amy and Yang, Jingyi and Ibrahim, Aya and Xie, Xinfeng and Tang, Bangsheng and Sizov, Grigory and Park, Jongsoo and Huang, Jianyu},
+  booktitle = {Proceedings of Machine Learning and Systems (MLSys)},
+  year      = {2025},
+  note      = {arXiv:2411.01783}
+}
+
+@inproceedings{liu2024ringattention,
+  title     = {Ring Attention with Blockwise Transformers for Near-Infinite Context},
+  author    = {Liu, Hao and Zaharia, Matei and Abbeel, Pieter},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2024},
+  note      = {arXiv:2310.01889}
+}
+
+@misc{shi2026vpp,
+  title  = {{VPP}: Virtual Pipeline Parallelism for Efficient Chunked Prefill in Long-Context {LLM} Inference},
+  author = {Shi, Yan and Wang, Xiaochao and Gao, Jingchun and Luo, Jintao and Zhou, Xinyi and Liu, Feng and Luo, Kui and Li, Xushi and Guo, Xinjie and Feng, Liangjun},
+  year   = {2026},
+  note   = {arXiv:2608.26523}
+}
+
+@misc{lmsys2026sglangpp,
+  title        = {Pipeline Parallelism in {SGLang}: Scaling to Million-Token Contexts and Beyond},
+  author       = {{LMSYS Org}},
+  year         = {2026},
+  month        = jan,
+  howpublished = {\url{https://lmsys.org/blog/2026-01-15-chunked-pipeline}}
+}
+
+@inproceedings{leviathan2023speculative,
+  title     = {Fast Inference from Transformers via Speculative Decoding},
+  author    = {Leviathan, Yaniv and Kalman, Matan and Matias, Yossi},
+  booktitle = {International Conference on Machine Learning (ICML)},
+  pages     = {19274--19286},
+  year      = {2023}
+}
+
+% ---------------------------------------------------------------------------
+% 6. Related work: compressing activations sent between devices
+% ---------------------------------------------------------------------------
+
+@inproceedings{wang2022aqsgd,
+  title     = {Fine-tuning Language Models over Slow Networks using Activation Quantization with Guarantees},
+  author    = {Wang, Jue and Yuan, Binhang and Rimanic, Luka and He, Yongjun and Dao, Tri and Chen, Beidi and R{\'e}, Christopher and Zhang, Ce},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year      = {2022},
+  note      = {arXiv:2206.01299}
+}
+
+@inproceedings{bian2024compress,
+  title     = {Does Compressing Activations Help Model Parallel Training?},
+  author    = {Bian, Song and Li, Dacheng and Wang, Hongyi and Xing, Eric P. and Venkataraman, Shivaram},
+  booktitle = {Proceedings of Machine Learning and Systems (MLSys)},
+  year      = {2024},
+  note      = {arXiv:2301.02654}
+}
+
+@misc{hansenpalmus2024tpcomp,
+  title  = {Communication Compression for Tensor Parallel {LLM} Inference},
+  author = {Hansen-Palmus, Jan and Truong Le, Michael and Hausd{\"o}rfer, Oliver and Verma, Alok},
+  year   = {2024},
+  note   = {arXiv:2411.09510}
+}
+
+@misc{dong2024lowbit,
+  title  = {Towards Low-bit Communication for Tensor Parallel {LLM} Inference},
+  author = {Dong, Harry and Johnson, Tyler and Cho, Minsik and Soroush, Emad},
+  year   = {2024},
+  note   = {arXiv:2411.07942}
+}
+
+@inproceedings{dettmers2022llmint8,
+  title     = {{LLM.int8()}: 8-bit Matrix Multiplication for Transformers at Scale},
+  author    = {Dettmers, Tim and Lewis, Mike and Belkada, Younes and Zettlemoyer, Luke},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year      = {2022},
+  note      = {arXiv:2208.07339}
+}
+
+@inproceedings{xiao2023smoothquant,
+  title     = {{SmoothQuant}: Accurate and Efficient Post-Training Quantization for Large Language Models},
+  author    = {Xiao, Guangxuan and Lin, Ji and Seznec, Mickael and Wu, Hao and Demouth, Julien and Han, Song},
+  booktitle = {International Conference on Machine Learning (ICML)},
+  year      = {2023},
+  note      = {arXiv:2211.10438}
+}
+
+@inproceedings{micikevicius2018mixed,
+  title     = {Mixed Precision Training},
+  author    = {Micikevicius, Paulius and Narang, Sharan and Alben, Jonah and Diamos, Gregory and Elsen, Erich and Garcia, David and Ginsburg, Boris and Houston, Michael and Kuchaiev, Oleksii and Venkatesh, Ganesh and Wu, Hao},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2018},
+  note      = {arXiv:1710.03740}
+}
+
+@misc{micikevicius2022fp8,
+  title  = {{FP8} Formats for Deep Learning},
+  author = {Micikevicius, Paulius and Stosic, Dusan and Burgess, Neil and Cornea, Marius and Dubey, Pradeep and Grisenthwaite, Richard and Ha, Sangwon and Heinecke, Alexander and Judd, Patrick and Kamalu, John and Mellempudi, Naveen and Oberman, Stuart and Shoeybi, Mohammad and Siu, Michael and Wu, Hao},
+  year   = {2022},
+  note   = {arXiv:2209.05433}
+}
+
+% ---------------------------------------------------------------------------
+% 7. Correctness: why outputs can differ between runs
+% ---------------------------------------------------------------------------
+
+@misc{he2025nondeterminism,
+  title        = {Defeating Nondeterminism in {LLM} Inference},
+  author       = {He, Horace and {Thinking Machines Lab}},
+  year         = {2025},
+  month        = sep,
+  howpublished = {Thinking Machines Lab: Connectionism. \url{https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/}}
+}
+
+@article{goldberg1991floating,
+  title   = {What Every Computer Scientist Should Know About Floating-Point Arithmetic},
+  author  = {Goldberg, David},
+  journal = {ACM Computing Surveys},
+  volume  = {23},
+  number  = {1},
+  pages   = {5--48},
+  year    = {1991},
+  doi       = {10.1145/103162.103163}
+}
+
+% ---------------------------------------------------------------------------
+% 8. Methodology, infrastructure and models
+% ---------------------------------------------------------------------------
+
+@inproceedings{hoefler2015benchmarking,
+  title     = {Scientific Benchmarking of Parallel Computing Systems: Twelve Ways to Tell the Masses when Reporting Performance Results},
+  author    = {Hoefler, Torsten and Belli, Roberto},
+  booktitle = {Proceedings of the International Conference for High Performance Computing, Networking, Storage and Analysis (SC)},
+  pages     = {1--12},
+  year      = {2015},
+  doi       = {10.1145/2807591.2807644}
+}
+
+@inproceedings{reddi2020mlperf,
+  title     = {{MLPerf} Inference Benchmark},
+  author    = {Reddi, Vijay Janapa and Cheng, Christine and Kanter, David and others},
+  booktitle = {ACM/IEEE 47th Annual International Symposium on Computer Architecture (ISCA)},
+  year      = {2020},
+  doi       = {10.1109/ISCA45697.2020.00045}
+}
+
+@techreport{hemminger2005netem,
+  title       = {Network Emulation with {NetEm}},
+  author      = {Hemminger, Stephen},
+  institution = {Open Source Development Lab},
+  month       = apr,
+  year        = {2005}
+}
+
+@article{merkel2014docker,
+  title   = {Docker: Lightweight {Linux} Containers for Consistent Development and Deployment},
+  author  = {Merkel, Dirk},
+  journal = {Linux Journal},
+  volume  = {2014},
+  number  = {239},
+  month   = mar,
+  year    = {2014}
+}
+
+@misc{terraform,
+  title        = {Terraform},
+  author       = {{HashiCorp}},
+  howpublished = {\url{https://developer.hashicorp.com/terraform}},
+  year         = {2026},
+  note         = {Accessed November 2026}
+}
+
+@misc{awsssm,
+  title        = {{AWS Systems Manager} Session Manager},
+  author       = {{Amazon Web Services}},
+  howpublished = {\url{https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager.html}},
+  year         = {2026},
+  note         = {Accessed November 2026}
+}
+
+@misc{cgroupsv2,
+  title        = {Control Group v2},
+  author       = {Heo, Tejun},
+  howpublished = {Linux kernel documentation. \url{https://docs.kernel.org/admin-guide/cgroup-v2.html}},
+  year         = {2026},
+  note         = {Accessed November 2026}
+}
+
+@misc{grattafiori2024llama3,
+  title  = {The Llama 3 Herd of Models},
+  author = {Grattafiori, Aaron and Dubey, Abhimanyu and Jauhri, Abhinav and others},
+  year   = {2024},
+  note   = {arXiv:2407.21783}
+}
+
+@misc{qwen2024qwen25,
+  title  = {Qwen2.5 Technical Report},
+  author = {{Qwen Team}},
+  year   = {2024},
+  note   = {arXiv:2412.15115}
+}

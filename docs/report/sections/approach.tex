@@ -1,0 +1,178 @@
+\section{Technical approach}
+\label{sec:approach}
+
+\subsection{Why pipelining gives the same output}
+\label{sec:exact}
+
+In a decoder-only transformer, chunk $c$ at layer $\ell$ depends only on chunk $c$'s activations from layer $\ell{-}1$ and on the keys and values that chunks before $c$ left at layer $\ell$, in the KV cache of the device that owns $\ell$.
+So any schedule is exact if \textbf{each device processes chunks in order for each of its layer windows}; a device may start chunk $c{+}1$ before chunk $c$ leaves the ring, as in TeraPipe~\citep{li2021terapipe}.
+In floating point, results also depend on operation shapes, including where a chunk sits in the KV cache, so we give each chunk exactly the slot it would get sequentially (\cref{sec:kvstate}).
+Chunk size can still change rounding~\citep{goldberg1991floating,he2025nondeterminism}, so we always compare at equal chunk size.
+
+\subsection{Cost model}
+\label{sec:cost}
+
+Let $b_d$ be device $d$'s busy time per chunk, summed over its rounds, and $B=\max_d b_d$ the bottleneck (possibly a link). With $C$ equal chunks,
+\begin{equation}
+  T_{\text{seq}} = C\textstyle\sum_d b_d + \text{links}, \qquad
+  T_{\text{pipe}} \approx \textstyle\sum_d b_d + \text{links} + (C-1)B .
+\end{equation}
+The speedup is at most $\sum_d b_d/\max_d b_d$: up to 4$\times$ on four balanced devices, almost nothing if one device dominates.
+Halda minimizes $\sum_d b_d$, which suits generation but not a pipeline, which wants $\max_d b_d$ small.
+If a stage costs $o + kn$ for $n$ tokens, the TTFT-optimal chunk size for an $N$-token prompt is about $n^\ast \approx \sqrt{N o_B/(\sum_d k_d - k_B)}$, with $o_B, k_B$ the bottleneck's, so it should grow with $\sqrt{N}$ rather than be fixed.
+The model ignores attention's growth as the cache fills, which affects both schedules equally.
+
+\subsection{Round order}
+\label{sec:roundorder}
+
+With one round, sending every chunk at once works.
+With several, if chunk~2 enters round~1 while chunk~1 is in round~2, a device needs two layer windows in memory at once, which is exactly what it cannot afford when rounds exist.
+We swap the loop order: \textbf{every chunk passes round $r$ before any chunk enters round $r{+}1$}, in chunk order within a round.
+Each device then needs one window at a time and, in principle, reads it once per prompt instead of once per chunk; with one round this is the simple pipeline.
+The cost is that a busy device has no idle time to hide its prefetch. Making memory follow this order is in progress (\cref{sec:future}).
+
+\subsection{Per-chunk KV cache state}
+\label{sec:kvstate}
+
+\paragraph{The problem.}
+llama.cpp keeps the current chunk's state in the context, not the chunk: its KV slot (\code{kv\_self.head}), the cells attention spans (\code{kv\_self.n}), its positions and sequence ids, and its graph, built in one shared buffer.
+The next chunk overwrites all of it.
+Sequentially that is harmless. In a multi-round pipeline, chunk $c$ returns for round $r{+}1$ after later chunks have started round $r$ on the same device, so it writes keys and values into a later chunk's cells and attends over the wrong span (\cref{fig:kvstate}, left).
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm,font=\scriptsize,
+  cell/.style={draw,minimum height=0.5cm,inner sep=0,anchor=south west},
+  msg/.style={draw,rounded corners=1pt,minimum height=0.36cm,inner sep=1.5pt,anchor=west},
+  lbl/.style={anchor=east,align=right,text width=1.45cm}]
+  \foreach \px/\title/\ok in {0/{Without the chunk table}/0, 8.1/{With the chunk table}/1} {
+    \begin{scope}[xshift=\px cm]
+      \node[font=\small\bfseries,anchor=west] at (-1.5,3.55) {\title};
+      % arrival order on this worker
+      \node[lbl] at (0,2.95) {arrives at rank~1};
+      \node[msg,fill=blue!12] (m1) at (0.05,2.95) {c1 r1};
+      \node[msg,fill=blue!12,right=2pt of m1] (m2) {c2 r1};
+      \node[msg,fill=blue!12,right=2pt of m2] (m3) {c3 r1};
+      \node[msg,fill=orange!30,right=14pt of m3,font=\scriptsize\bfseries] (m4) {c1 r2};
+      \draw[-{Latex[length=1.6mm]}] (0.05,2.62) -- (5.9,2.62) node[right]{time};
+      % context or table
+      \ifnum\ok=0
+        \node[lbl] at (0,1.95) {context};
+        \node[draw,fill=gray!10,anchor=west,inner sep=2pt] (ctx) at (0.05,1.95)
+          {\code{head}=512 \;(set by c3)};
+      \else
+        \node[lbl] at (0,1.95) {chunk table};
+        \node[draw,fill=gray!10,anchor=west,inner sep=2pt,align=left] (ctx) at (0.05,1.95)
+          {c1:\,0 \; c2:\,256 \; c3:\,512};
+      \fi
+      % KV cache of the round-2 layers
+      \node[lbl] at (0,0.75) {round-2 KV cache};
+      \node[cell,minimum width=1.85cm,fill=green!12] (k1) at (0.05,0.5) {c1: 0--255};
+      \node[cell,minimum width=1.85cm,fill=yellow!15] (k2) at (1.9,0.5) {c2: 256--511};
+      \node[cell,minimum width=1.85cm,fill=red!10] (k3) at (3.75,0.5) {c3: 512--767};
+      \ifnum\ok=0
+        \draw[-{Latex[length=1.8mm]},thick,red!70!black,rounded corners=4pt]
+          (m4.south) -- ++(0,-1.3) -| (k3.north);
+        \node[text=red!70!black,align=center,anchor=north] at (2.85,0.4) {c1 writes its keys into c3's cells\\and attends over the wrong span};
+      \else
+        \draw[-{Latex[length=1.8mm]},thick,green!40!black,rounded corners=4pt]
+          (m4.south) -- node[pos=0.72,right,font=\scriptsize] {restore c1's slot} ++(0,-1.3) -| (k1.north);
+        \node[text=green!40!black,align=center,anchor=north] at (2.85,0.4) {c1 writes into its own cells;\\same layout as the sequential run};
+      \fi
+    \end{scope}
+  }
+\end{tikzpicture}
+\caption{One worker on a two-round ring, 256-token chunks. In round order, chunks 1--3 pass through round~1 before chunk~1 returns for round~2. Left: the device's context still describes the last chunk it set up, so chunk~1 lands in chunk~3's KV cells; the output is the garbage in \cref{tab:kvfail}. Right: the device restores chunk~1's slot, recorded when it was first seen, before running round~2.}
+\label{fig:kvstate}
+\end{figure}
+
+\paragraph{What it looks like.}
+We sent every chunk ahead on a two-round ring ($(2,3,3)$, Llama-3.2-1B, 834 tokens, four chunks) before per-chunk state existed (\cref{tab:kvfail}).
+The output was garbage, with no crash or error. A benchmark that only measures speed would not notice.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+Run & Generated text \\
+\midrule
+One chunk at a time & \code{The laptop runs a series of tasks, including passing phone calls, \dots} \\
+Send ahead, tag check on & none: rank~1 stops with ``activation message out of order'' \\
+Send ahead, tag check off & \code{.\ (o.\ \ \}" (\ \ \}"\ \ \}"\ \ \}"\ \ \}" (\ \ (} \\
+\bottomrule
+\end{tabular}
+\caption{Sending ahead on a two-round ring \emph{without} per-chunk KV state: silent garbage, or, with our tag check, an immediate error.}
+\label{tab:kvfail}
+\end{table}
+
+\paragraph{The fix.}
+Each device keeps a table of the batch's chunks: each chunk's slice of the batch, copies of its positions, sequence ids and output flags, and the KV \code{head} and \code{n} it got \emph{when first seen}. These are restored before each of its later rounds (\cref{fig:kvstate}, right).
+Two choices make this exact:
+(i)~slots are assigned in chunk order, which round order guarantees, so the cache layout and every graph's shapes match the sequential run and the output is bit-for-bit identical;
+(ii)~graphs are rebuilt per chunk and round rather than kept, because a live graph per chunk needs memory that grows with chunk size and depth, which a 1\,GB device cannot spare, while a rebuild costs about 10\,ms against tens of seconds of compute.
+Pipelining reserves every chunk's slot up front, so attention may span cells not yet written.
+That is safe: the causal mask hides later positions, and since the mask is additive it could not hide a NaN, but the cache is zeroed when created, so unwritten cells hold zeros or an earlier prompt's finite values.
+Early reservation is only equivalent to sequential order when no later token is visible to an earlier one, so we pipeline only one sequence with increasing positions.
+
+\paragraph{Checking it.}
+Correct output does not prove the table is used: a device might read stale context that happens to be right.
+A test hook (\code{PRIMA\_TEST\_SCRAMBLE}) corrupts the KV position and discards the graph after every message, so output is right only if state comes from the table.
+With the restore step removed, the hook gives wrong output; with it in place, output matched on every test ring with the hook on every rank.
+
+\subsection{Protocol}
+\label{sec:protocol}
+
+All scheduling is on rank~0; workers receive, run the round the message asks for, and send on.
+
+\paragraph{Tags.} Every activation message carries a 24-byte tag: version, chunk id, round id, token count, first position, and a last-chunk flag. Rank~0 sets it, workers forward it, and every device checks it against its chunk table, so an ordering bug fails loudly (\cref{tab:kvfail}).
+
+\paragraph{Send rule.}
+Rank~0 may send message $(c,r)$ (chunk $c$ entering round $r$) when
+(1)~it is ready: $r=0$, or rank~0 has run its round-$(r{-}1)$ layers for $c$;
+(2)~fewer than $D$ messages are in the ring;
+(3)~every chunk's round-$(r{-}1)$ message has been sent; and
+(4)~chunk $c{-}1$'s round-$r$ message has been sent.
+Rules 3--4 enforce round order: links are FIFO, so with ordinary blocking receives every worker sees all of round $r{-}1$ before any of round $r$.
+Rank~0 does not wait for a round to \emph{return}, so the ring does not drain between rounds.
+A message that cannot go yet waits in rank~0's chunk table with its activations, shape and timing record.
+
+\paragraph{One loop, two rules.}
+There is no separate pipelined code path: rank~0 and workers each run one message-driven loop, and a \emph{normal} rule (one message in the ring, each chunk finishing before the next starts) reproduces today's order.
+So our baseline is the same code with a different rule, and the step that introduced the loop was required to match unmodified prima.cpp's output and timings.
+
+\paragraph{Flow control and fallback.}
+$D$ (\code{PRIMA\_PIPELINE\_DEPTH}, default 8) bounds what a slow device can queue; a 512-token chunk at hidden size 4096 is 8\,MB, and $D$ costs nothing once it is at least the ring size.
+Pipelining is opt-in (\code{PRIMA\_PIPELINE=1} on rank~0) and applies to a token prompt of one sequence with increasing positions, more than one chunk and device, and a causal, non-recurrent model; otherwise the normal rule runs.
+Rank~0 logs which path every multi-chunk prompt took, because a silent fallback looks exactly like ``no speedup''.
+If no message arrives within \code{PRIMA\_RECV\_TIMEOUT} seconds, rank~0 stops and reports how many messages were in the ring instead of hanging.
+
+\subsection{Implementation}
+\label{sec:impl}
+
+The engine is about 1,000 added lines in \code{src/llama.cpp}, built in seven pull requests that each left \code{main} working (\cref{tab:steps}).
+Steps meant to change no behaviour (A2, A3, A4.1) had to reproduce unmodified prima.cpp's output and stage-timing records on five laptop rings covering the protocol's edge cases (\cref{sec:results}), so each regression surfaced at the step that caused it.
+Design, tests and results for each step are in the repository's design document and implementation plan.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{@{}lp{9.2cm}r@{}}
+\toprule
+Step & What it added & Lines (+/$-$) \\
+\midrule
+--   & Ring-wide stage timing (\cref{sec:infra}) & 142 / 5 \\
+A1   & Rank-0-only prototype for one-round rings & 131 / 0 \\
+A2   & Tag on every message, checked only & 81 / 7 \\
+A3   & Chunk table and message-driven loop on workers; scramble hook & 279 / 12 \\
+A4.0 & Fix: prototype misjudged rings like $(2,6,2)$ as one round & 13 / 3 \\
+A4.1 & Chunk table and message-driven loop on rank~0, today's order & 419 / 32 \\
+A4.2 & Send rule for any ring, depth, fallback, timeout; prototype removed & 251 / 252 \\
+\midrule
+     & Net change to \code{src/llama.cpp} & 1,016 / 11 \\
+\bottomrule
+\end{tabular}
+\caption{The engine by pull request.}
+\label{tab:steps}
+\end{table}
+\todo{cite the repository URL or link the pull requests.}

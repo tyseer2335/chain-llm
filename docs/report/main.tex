@@ -1,0 +1,51 @@
+% CSC490 final report: prima-batched.
+% Build: see README.md in this folder (tectonic main.tex).
+\documentclass[10pt]{article}
+
+\usepackage[letterpaper,margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[hidelinks]{hyperref}
+\usepackage{cleveref}
+\usepackage{enumitem}
+\setlist{itemsep=1pt,topsep=3pt}
+
+% Placeholders for numbers and text we don't have yet. Set \draftfalse to check
+% that none are left: every \todo then stops the build.
+\newif\ifdraft\drafttrue
+\ifdraft
+  \newcommand{\todo}[1]{{\color{red!75!black}\textbf{[TODO:} #1\textbf{]}}}
+\else
+  \newcommand{\todo}[1]{\errmessage{TODO left in report: #1}}
+\fi
+\newcommand{\code}[1]{\texttt{#1}}
+
+\title{prima-batched: Pipelined Prompt Processing for\\LLM Inference on Home Device Rings}
+\author{\todo{team member names} \\ University of Toronto, CSC490 (Fall 2026)}
+\date{}
+
+\begin{document}
+\maketitle
+
+\input{sections/abstract}
+\input{sections/introduction}
+\input{sections/background}
+\input{sections/related}
+\input{sections/approach}
+\input{sections/infrastructure}
+\input{sections/experiments}
+\input{sections/future}
+\input{sections/reflection}
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}
