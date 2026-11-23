@@ -391,7 +391,7 @@ branch ─► local check ─► your dev env ─► PR + CI ─► merge ─►
 | Terraform: bootstrap, network, nodes, data store, dev/prod | ✅ Written and tested offline; ⏳ not yet applied (AWS credits being set up) |
 | `./penv` command | ✅ Done (AWS commands untested until credits work) |
 | Benchmark runner (`./penv prompts`, `./penv bench`) and data pipeline (`pipeline/`, `./penv db`) | ✅ Built and tested offline; ⏳ first AWS run |
-| Pipelined prompt processing | ✅ Engine built for rings with any number of rounds, off by default (`PIPELINE_PROMPT=1`); run on a dev cluster. ⏳ Low-memory rings and prod numbers |
+| Pipelined prompt processing | ✅ Engine built for rings with any number of rounds, off by default (`PIPELINE_PROMPT=1`); run on a dev cluster, and on prod with low memory (3.07 times faster). ⏳ Prod numbers on `hetero-4` |
 | Compressed activations | ⏳ Not started |
 
 Infrastructure work is on the `infra/part4` branch until merged. See [`docs/infra.md`](docs/infra.md) for how to use it and [`docs/infra-plan.md`](docs/infra-plan.md) for the plan and costs.
@@ -409,15 +409,15 @@ The design, the cost model and the checks behind this plan are in `docs/pipelini
 
 ### Track A: pipelining engine
 
-Tasks are in order. Each one builds on the one before. Tasks 1 to 4 are done and in `main`.
+Tasks are in order. Each one builds on the one before. All five are done and in `main`.
 
 1. ✅ **Rank 0 prototype** ([#22](https://github.com/UofT-CSC490-F2026/prima-batched/pull/22)). Rank 0 sends every chunk into the ring without waiting for the previous one to come back. It only covered rings where each device runs its layers once, and has since been replaced by task 4.
 2. ✅ **Tagged messages** ([#23](https://github.com/UofT-CSC490-F2026/prima-batched/pull/23)). Each message carries a chunk number and a lap number, and every device checks them.
 3. ✅ **Per-chunk state** ([#24](https://github.com/UofT-CSC490-F2026/prima-batched/pull/24) for the workers, [#26](https://github.com/UofT-CSC490-F2026/prima-batched/pull/26) for rank 0). Each device keeps a table of chunks, with each chunk's place in its KV cache, and handles every message by its tag. No device assumes an order any more.
 4. ✅ **Send ahead on any ring, flow control and fallback** ([#27](https://github.com/UofT-CSC490-F2026/prima-batched/pull/27)). Rank 0 sends lap by lap, in chunk order within a lap, with at most `PRIMA_PIPELINE_DEPTH` messages (default 8) in the ring. When pipelining cannot apply it uses the normal order and logs why. If no message arrives for `PRIMA_RECV_TIMEOUT` seconds (default 1800), rank 0 stops with an error.
-5. ⏳ **Low-memory rings.** The lap-by-lap order from task 4 already means a device needs one slice of layers at a time. What is left is making memory behave that way: ask the system to load the next slice only at the end of a lap (today it asks after every chunk), release the slice that just finished, and measure on the `lowmem` profile. First laptop measurements are in the plan (A5): with pipelining each worker read its layers once per prompt instead of once per chunk (15 times less), and the early prefetch did not cause extra reads.
+5. ✅ **Low-memory rings** ([#30](https://github.com/UofT-CSC490-F2026/prima-batched/pull/30), [#31](https://github.com/UofT-CSC490-F2026/prima-batched/pull/31), [#32](https://github.com/UofT-CSC490-F2026/prima-batched/pull/32)). The lap-by-lap order from task 4 already means a device needs only one slice of layers at a time, and measurement showed no engine change was needed. On prod with the `lowmem` profile (Llama-3.1-8B, four laps, a 1024-token prompt in 8 chunks), each worker read its layers once per prompt (about 1 GB) instead of 5 to 8 times, and prompt time fell from 400 s to 130 s (3.07 times), with the same output. The planned changes to prefetch and release had nothing left to save, so they were not built. What was added: per-device disk reads in the stage timing and the database, `COLD=1` so memory limits hold from run to run, and `UBATCH=` to set the chunk size. Details are in the plan (A5).
 
-**Results so far.** On a dev cluster of four machines (`hetero-4`, Llama-3.1-8B, an 833-token prompt in two chunks), pipelining gave the same generated text in every run and cut prompt time from about 207 s to 147 s (1.41 times) on a one-lap layer split and from about 210 s to 144 s (1.46 times) on a two-lap split. These are dev numbers from two runs per case. Numbers for the report still have to come from prod (Track B, tasks 3 and 4).
+**Results so far.** On a dev cluster of four machines (`hetero-4`, Llama-3.1-8B, an 833-token prompt in two chunks), pipelining gave the same generated text in every run and cut prompt time from about 207 s to 147 s (1.41 times) on a one-lap layer split and from about 210 s to 144 s (1.46 times) on a two-lap split. These are dev numbers from two runs per case. On prod with low memory (`lowmem`, see task 5), it cut prompt time from 400 s to 130 s (3.07 times, three runs each way), because without pipelining the devices re-read their layers from disk for every chunk. Numbers for the report on `hetero-4` still have to come from prod (Track B, tasks 3 and 4).
 
 **Known gaps.** Only two chunks have been run on a cluster, because the chunk size cannot be set there yet (Track B, task 1). Layer splits were set by hand. Nothing has been run on a GPU. On a laptop, one pipelined run in 83 gave different text, on a ring where the unmodified system also does this now and then; see "Why the output isn't always repeatable" below.
 

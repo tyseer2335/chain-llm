@@ -438,8 +438,7 @@ step), and with the scramble hook on rank 0 as well as on the workers.
 - **Limits of the cluster run.** Dev only, two runs per case, two chunks, hand-set
   layer splits, CPU only. Numbers for the report still have to come from prod. The
   comparison with the cost model's prediction has not been done.
-- **Not done.** Prefetch still asks for the next round's layers after every chunk (A5),
-  and the `lowmem` profile has not been run. GPU is untested.
+- **Not done.** GPU is untested. The `lowmem` profile was run in A5, below.
 
 ### A5. Low-memory rings
 
@@ -458,7 +457,8 @@ memory at a time. What is left is making sure memory behaves that way.
    disk reads per device.
 
 **Done when:** on `lowmem`, each device reads each slice of layers once per prompt
-instead of once per chunk, and prompt time is lower than unpipelined.
+instead of once per chunk, and prompt time is lower than unpipelined. Met on prod with
+steps 1 and 2 left out; see the cluster result at the end of this section.
 
 **Measured before building it (laptop).** To find out whether steps 1 and 2 are needed,
 we first measured what the A4 engine reads from disk when memory is short.
@@ -518,6 +518,53 @@ we first measured what the A4 engine reads from disk when memory is short.
   prompt totals: `prefill_compute_ms`, `prefill_wait_ms`, `prefill_prefetch_ms`,
   `prefill_disk_read_mb` and `prefill_majflt`. Fixed layer splits also get `rounds`.
 
+**Cluster result (prod, `lowmem`, 23 November).** This meets the "done when" above.
+
+- **How.** Prod brought up with `PROFILE=lowmem`: four machines with memory limits of
+  1.5 GB, 1 GB, 1 GB and 768 MB. Llama-3.1-8B Q4_K_M (32 layers of about 130 MB),
+  `LAYER_WINDOW=2,2,2,2` (four rounds), so each device has 8 layers (about 1 GB) but
+  needs only 2 per round. The 1024-token synthetic prompt in 8 chunks of 128, 8 generated
+  tokens, `COLD=1`, stage timing on. Three runs each way, off and on alternated. Image
+  `inputs-4cc8e75b8b6b3afb` (`main` at `a612399`), built on a laptop because CI was not
+  running:
+
+  ```
+  ./penv bench ENV=prod PROMPT_SET=synthetic/v1 LENGTHS=1024 REPEAT=1 N_PREDICT=8 \
+      LAYER_WINDOW=2,2,2,2 UBATCH=128 COLD=1 STAGE_TIMING=1 PIPELINE_PROMPT=0   # then 1
+  ```
+
+- **Prompt time.** Off 400.2 s (399.9 to 400.5), on 130.3 s (130.1 to 130.5): **3.07 times**
+  faster. On `hetero-4`, where memory is not short, pipelining gave 1.41 to 1.46 times.
+- **Per device** (mean of three runs; reads are the lowest and highest of the three):
+
+  | Rank (memory) | Off: read | On: read | Off: compute, waiting | On: compute, waiting |
+  |---|---|---|---|---|
+  | 0 desktop (1.5 GB) | 1.4 GB | 1.4 GB | 61.0 s, 339.1 s | 62.6 s, 67.6 s |
+  | 1 laptop1 (1 GB) | 4.9 to 5.5 GB | 0.96 to 0.98 GB | 84.2 s, 304.5 s | 65.3 s, 34.7 s |
+  | 2 laptop2 (1 GB) | 5.5 to 5.9 GB | 0.97 to 0.99 GB | 95.6 s, 296.2 s | 75.4 s, 26.9 s |
+  | 3 phone (768 MB) | 7.5 to 7.7 GB | 0.97 to 1.0 GB | 150.7 s, 246.0 s | 120.8 s, 6.2 s |
+
+- **What this shows.**
+  - With pipelining each worker reads its 8 layers once per prompt (about 1 GB). Without
+    it, the workers read them 5 to 8 times over the 8 chunks. Rank 0 reads its layers,
+    the embeddings and the output layer once either way, because they fit in 1.5 GB.
+  - The time saved is mostly waiting. With pipelining off, every device waits 250 to
+    340 s. With it on, the phone (the slowest device, one CPU) is busy for 121 of the
+    130 s. Workers also compute less with pipelining on (84 s to 65 s on rank 1), because
+    time spent waiting for the disk inside a layer counts as compute.
+  - The same generated text in all six runs.
+  - Generation is just as slow both ways (17.6 s per token off, 17.8 s on). Each new token
+    runs through all four rounds, and a device's slices do not fit in memory together.
+    Pipelining only changes the prompt.
+- **Steps 1 and 2 are not needed, so we did not build them.** Prefetch took no
+  measurable time on any device, and the pipelined ring is limited by the phone's
+  compute. Prefetching only at round ends or releasing the finished slice has nothing
+  left to save here, and on the laptop neither could reduce reads. They might matter on
+  a ring where one round's slice only just fits in a device's memory.
+- **Limits.** One prompt length, one layer split, one chunk size, three runs each way,
+  CPU only. The runs are in prod's database (`cluster = 'lowmem'`, flag `cold_cache`) and
+  in the `speedup_vs_baseline` view.
+
 ## Test rings
 
 Run every step on all of these. The first five run on a laptop with Llama-3.2-1B (16
@@ -532,7 +579,7 @@ rank 0's layers come last in each round.
 | 3 devices | `2,2,2` | 3 | Three rounds; the last one is partial, so rank 0 has no layers in it and gets the final output directly |
 | 3 devices | `2,6,2` | 2 | The last layer is on rank 1, a middle device, so the final output reaches rank 0 on `master_socket` |
 | `hetero-4` on dev | `12,12,6,2` | 1 | Real machines; compare with the prototype's numbers |
-| `lowmem` on dev | automatic | several | A5 only |
+| `lowmem` on prod | `2,2,2,2` | 4 | A5 only |
 
 For each ring, compare pipelining off and on at chunk sizes 64 and 256, and also check a
 prompt of exactly one chunk (must take the normal path).
