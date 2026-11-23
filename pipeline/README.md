@@ -162,7 +162,9 @@ python3 -m pytest --cov --cov-report=html         # then open htmlcov/index.html
 The [pipeline workflow](../.github/workflows/pipeline.yml) runs the same command in CI.
 On a pull request it comments the coverage of the changed files. On `main` it updates
 the badge at the top of the [README](../README.md); the per-file report is on the
-`python-coverage-comment-action-data` branch.
+`python-coverage-comment-action-data` branch. Each push to `main` that changes the
+pipeline updates them; to update them without one, open Actions → pipeline → Run
+workflow on `main`.
 
 Profiling of the five main functions, and what it led us to change, is in
 [profiling/README.md](profiling/README.md).

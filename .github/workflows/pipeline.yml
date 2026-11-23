@@ -75,12 +75,15 @@ jobs:
         working-directory: pipeline
         run: python3 -m pytest --cov --cov-report=term-missing --cov-report=html
       - name: Coverage comment (pull request) or badge (main)
-        # also when the tests or the coverage floor failed, so the comment shows what dropped
-        if: ${{ !cancelled() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+        # Also when the tests or the coverage floor failed, so the comment shows what dropped.
+        # On main, a push or "Run workflow" (workflow_dispatch) updates the badge. The action
+        # can't tell what to do on workflow_dispatch by itself, so ACTIVITY says.
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
         uses: py-cov-action/python-coverage-comment-action@5d8df5979747514c914e1c5a12335a7cf9a2745f  # v4.1
         with:
           GITHUB_TOKEN: ${{ github.token }}
           COVERAGE_PATH: pipeline
+          ACTIVITY: ${{ github.event_name == 'pull_request' && 'process_pr' || 'save_coverage_data_files' }}
           MINIMUM_GREEN: 95
           MINIMUM_ORANGE: 80
       - name: Upload the HTML report
