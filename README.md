@@ -1,5 +1,7 @@
 # prima-batched
 
+[![Data pipeline test coverage](https://github.com/UofT-CSC490-F2026/prima-batched/raw/python-coverage-comment-action-data/badge.svg)](https://github.com/UofT-CSC490-F2026/prima-batched/tree/python-coverage-comment-action-data)
+
 **Faster first responses for LLMs running on a cluster of everyday devices.**
 
 This is our CSC490 (Fall 2026) project. We build on [prima.cpp](https://github.com/Lizonghang/prima.cpp), which runs 30–70B language models across a home cluster of laptops, desktops and phones over Wi-Fi. prima.cpp is fast at generating each token once it gets going. But the wait before the **first** token (time-to-first-token, or TTFT) can be long, and it grows with prompt length. Our goal is to cut that wait.

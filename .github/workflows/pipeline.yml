@@ -3,6 +3,9 @@
 #   - unit tests: log parsing, cleaning, prompt sets (Python 3.12 standard library, as on the nodes)
 #   - load test: the fixture bucket into a real Postgres 16 (the RDS version), twice
 #   - run.sh end to end with a fake S3 (the fixture bucket) and the same database
+#   - coverage: the unit tests again under pytest-cov (line and branch coverage). On a pull
+#     request it comments the coverage of the changed files; on main it updates the README
+#     badge, kept on the python-coverage-comment-action-data branch with a per-file report.
 name: pipeline
 
 on:
@@ -53,3 +56,39 @@ jobs:
         run: pipeline/tests/test-load.sh
       - name: Node runner, end to end (fake S3, real Postgres)
         run: pipeline/tests/test-run.sh
+
+  coverage:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write        # main: push the badge and report to the data branch
+      pull-requests: write   # pull requests: post and update the coverage comment
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pytest and pytest-cov
+        run: python3 -m pip install -r pipeline/requirements-dev.txt
+      - name: Unit tests with coverage
+        working-directory: pipeline
+        run: python3 -m pytest --cov --cov-report=term-missing --cov-report=html
+      - name: Coverage comment (pull request) or badge (main)
+        # Also when the tests or the coverage floor failed, so the comment shows what dropped.
+        # On main, a push or "Run workflow" (workflow_dispatch) updates the badge. The action
+        # can't tell what to do on workflow_dispatch by itself, so ACTIVITY says.
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
+        uses: py-cov-action/python-coverage-comment-action@5d8df5979747514c914e1c5a12335a7cf9a2745f  # v4.1
+        with:
+          GITHUB_TOKEN: ${{ github.token }}
+          COVERAGE_PATH: pipeline
+          ACTIVITY: ${{ github.event_name == 'pull_request' && 'process_pr' || 'save_coverage_data_files' }}
+          MINIMUM_GREEN: 95
+          MINIMUM_ORANGE: 80
+      - name: Upload the HTML report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-html
+          path: pipeline/htmlcov

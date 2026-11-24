@@ -1,0 +1,44 @@
+== 2_stages.summarize: median 11.2 ms (min 10.9, max 11.9, 5 runs)
+
+-- by own time (tottime)
+         120370 function calls in 0.023 seconds
+
+   Ordered by: internal time
+   List reduced from 45 to 12 due to restriction <12>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.007    0.007    0.016    0.016 parse_log.py:165(parse_stage_timings)
+    44660    0.004    0.000    0.004    0.000 {method 'split' of 'str' objects}
+    44660    0.004    0.000    0.007    0.000 parse_log.py:176(<genexpr>)
+        1    0.003    0.003    0.023    0.023 stages.py:52(summarize)
+    15112    0.001    0.000    0.001    0.000 {method 'get' of 'dict' objects}
+        2    0.001    0.000    0.001    0.000 {method 'findall' of 're.Pattern' objects}
+        1    0.001    0.001    0.001    0.001 {method 'splitlines' of 'str' objects}
+       11    0.000    0.000    0.000    0.000 {method 'search' of 're.Pattern' objects}
+     4920    0.000    0.000    0.000    0.000 {method 'startswith' of 'str' objects}
+     5750    0.000    0.000    0.000    0.000 {method 'append' of 'list' objects}
+        1    0.000    0.000    0.001    0.001 parse_log.py:149(<genexpr>)
+        1    0.000    0.000    0.000    0.000 stages.py:32(prompt_stages)
+
+
+-- by cumulative time
+         120370 function calls in 0.023 seconds
+
+   Ordered by: cumulative time
+   List reduced from 45 to 12 due to restriction <12>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.000    0.000    0.023    0.023 profile_pipeline.py:192(<lambda>)
+        1    0.003    0.003    0.023    0.023 stages.py:52(summarize)
+        1    0.007    0.007    0.016    0.016 parse_log.py:165(parse_stage_timings)
+    44660    0.004    0.000    0.007    0.000 parse_log.py:176(<genexpr>)
+    44660    0.004    0.000    0.004    0.000 {method 'split' of 'str' objects}
+        1    0.000    0.000    0.002    0.002 parse_log.py:67(parse)
+        1    0.000    0.000    0.001    0.001 parse_log.py:138(parse_device_table)
+    15112    0.001    0.000    0.001    0.000 {method 'get' of 'dict' objects}
+        2    0.001    0.000    0.001    0.000 {method 'findall' of 're.Pattern' objects}
+        1    0.000    0.000    0.001    0.001 {built-in method builtins.next}
+        1    0.000    0.000    0.001    0.001 parse_log.py:149(<genexpr>)
+        1    0.001    0.001    0.001    0.001 {method 'splitlines' of 'str' objects}
+
+

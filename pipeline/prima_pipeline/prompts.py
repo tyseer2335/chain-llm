@@ -121,7 +121,14 @@ def bucket_of(tokens, buckets=BUCKETS):
 
 
 def mostly_english(text, share=0.95):
-    return sum(c.isascii() for c in text) >= share * len(text)
+    """At least `share` of the characters are ASCII.
+
+    Counted in C (encode drops the non-ASCII characters): a Python loop over every
+    character took 94% of sharegpt()'s time (pipeline/profiling/README.md).
+    """
+    if text.isascii():
+        return True
+    return len(text.encode("ascii", "ignore")) >= share * len(text)
 
 
 def sharegpt(out, version="v1", per_bucket=3, buckets=SHAREGPT_BUCKETS, source=SHAREGPT_URL,
@@ -248,8 +255,17 @@ def cached(source, name):
     return path
 
 
+# What can follow a number in an array. Objects, strings and arrays end themselves; a
+# number is only complete once one of these comes after it.
+NUMBER_END = {" ", "\t", "\r", "\n", ",", "]"}
+
+
 def iter_json_array(stream, chunk=1 << 20):
-    """Yield the elements of a JSON array from a byte stream without reading it all."""
+    """Yield the elements of a JSON array from a byte stream without reading it all.
+
+    Raises ValueError unless the stream holds one whole array: an empty stream, something
+    else, or an array cut off by a broken download (even right after an element).
+    """
     decoder, text = json.JSONDecoder(), codecs.getincrementaldecoder("utf-8")()
     buf, pos, started = "", 0, False
     while True:
@@ -269,11 +285,12 @@ def iter_json_array(stream, chunk=1 << 20):
             if pos < len(buf) and buf[pos] == "]":
                 return
             try:
-                item, pos = decoder.raw_decode(buf, pos)
+                item, end = decoder.raw_decode(buf, pos)
             except json.JSONDecodeError:
                 break  # incomplete element: read more
+            if data and type(item) in (int, float) and buf[end:end + 1] not in NUMBER_END:
+                break  # a number may go on in the next chunk: "12" of "123", "1." of "1.5"
+            pos = end
             yield item
         if not data:
-            if buf[pos:].strip():
-                raise ValueError("JSON array ended early")
-            return
+            raise ValueError("JSON array ended early" if started else "expected a JSON array")

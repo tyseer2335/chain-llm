@@ -130,7 +130,7 @@ Locally, without AWS:
 
 ```bash
 cd pipeline
-python3 -m unittest discover -s tests       # parser, cleaning, prompt sets
+python3 -m unittest discover -s tests       # all unit tests, standard library only
 python3 -m prima_pipeline ingest --raw tests/fixtures/raw --out /tmp/out   # see the CSVs
 PGHOST=... PGDATABASE=... tests/test-load.sh   # load the fixtures into any empty Postgres
 ```
@@ -138,6 +138,36 @@ PGHOST=... PGDATABASE=... tests/test-load.sh   # load the fixtures into any empt
 The pipeline uses only Python's standard library and the `postgres` image's `psql`, so
 nodes need nothing installed beyond what they boot with. The code ships inside the node
 image, like the node scripts, so it always matches the image that produced the runs.
+
+## Tests and coverage
+
+Every line and branch of `prima_pipeline/` is covered by the unit tests (118 tests, under
+a second):
+
+```bash
+cd pipeline
+python3 -m pip install -r requirements-dev.txt   # pytest and pytest-cov, for coverage only
+python3 -m pytest --cov                           # fails below 100% (pyproject.toml)
+python3 -m pytest --cov --cov-report=html         # then open htmlcov/index.html
+```
+
+| File | What it tests |
+|---|---|
+| [tests/test_pipeline.py](tests/test_pipeline.py) | The main paths: log parsing, cleaning a run, ingest, prompt sets, stage summaries |
+| [tests/test_inputs.py](tests/test_inputs.py) | Every rejection reason and fallback in `runs.build`, and bad manifests and reference rows in ingest |
+| [tests/test_parse_edges.py](tests/test_parse_edges.py) | Empty and partial logs, Halda's re-solves, and the line-start rule of the whole-log patterns |
+| [tests/test_prompt_sources.py](tests/test_prompt_sources.py) | Downloads and the download cache (mocked), the streaming JSON reader, and ShareGPT's choices |
+| [tests/test_cli.py](tests/test_cli.py) | `python3 -m prima_pipeline` with every command and option |
+
+The [pipeline workflow](../.github/workflows/pipeline.yml) runs the same command in CI.
+On a pull request it comments the coverage of the changed files. On `main` it updates
+the badge at the top of the [README](../README.md); the per-file report is on the
+`python-coverage-comment-action-data` branch. Each push to `main` that changes the
+pipeline updates them; to update them without one, open Actions → pipeline → Run
+workflow on `main`.
+
+Profiling of the five main functions, and what it led us to change, is in
+[profiling/README.md](profiling/README.md).
 
 ## Next steps (not built yet)
 

@@ -1,0 +1,44 @@
+== 1_parse_log.parse: median 1.5 ms (min 1.4, max 1.7, 5 runs)
+
+-- by own time (tottime)
+         5023 function calls in 0.002 seconds
+
+   Ordered by: internal time
+   List reduced from 28 to 12 due to restriction <12>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.001    0.001    0.001    0.001 {method 'splitlines' of 'str' objects}
+     4920    0.000    0.000    0.000    0.000 {method 'startswith' of 'str' objects}
+       10    0.000    0.000    0.000    0.000 {method 'search' of 're.Pattern' objects}
+        1    0.000    0.000    0.001    0.001 parse_log.py:149(<genexpr>)
+        1    0.000    0.000    0.000    0.000 {method 'findall' of 're.Pattern' objects}
+        1    0.000    0.000    0.002    0.002 parse_log.py:67(parse)
+        1    0.000    0.000    0.000    0.000 {method 'sub' of 're.Pattern' objects}
+        1    0.000    0.000    0.000    0.000 {built-in method _hashlib.openssl_sha256}
+        1    0.000    0.000    0.000    0.000 {method 'find' of 'str' objects}
+        1    0.000    0.000    0.000    0.000 parse_log.py:182(printed_output)
+        1    0.000    0.000    0.002    0.002 profile_pipeline.py:191(<lambda>)
+        1    0.000    0.000    0.000    0.000 {method 'disable' of '_lsprof.Profiler' objects}
+
+
+-- by cumulative time
+         5023 function calls in 0.002 seconds
+
+   Ordered by: cumulative time
+   List reduced from 28 to 12 due to restriction <12>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.000    0.000    0.002    0.002 profile_pipeline.py:191(<lambda>)
+        1    0.000    0.000    0.002    0.002 parse_log.py:67(parse)
+        1    0.000    0.000    0.001    0.001 parse_log.py:138(parse_device_table)
+        1    0.000    0.000    0.001    0.001 {built-in method builtins.next}
+        1    0.000    0.000    0.001    0.001 parse_log.py:149(<genexpr>)
+        1    0.001    0.001    0.001    0.001 {method 'splitlines' of 'str' objects}
+     4920    0.000    0.000    0.000    0.000 {method 'startswith' of 'str' objects}
+       10    0.000    0.000    0.000    0.000 {method 'search' of 're.Pattern' objects}
+        1    0.000    0.000    0.000    0.000 {method 'findall' of 're.Pattern' objects}
+        3    0.000    0.000    0.000    0.000 parse_log.py:200(first_float)
+        1    0.000    0.000    0.000    0.000 parse_log.py:182(printed_output)
+        1    0.000    0.000    0.000    0.000 {method 'sub' of 're.Pattern' objects}
+
+
