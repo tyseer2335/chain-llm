@@ -11,7 +11,7 @@ We set layer windows by hand, because for short prompts Halda put all 32 layers 
 
 \paragraph{Metrics and baseline.}
 TTFT is llama.cpp's prompt eval time (excluding model load) and TPOT its eval time per token, following MLPerf~\citep{reddi2020mlperf}; runs use temperature 0 and a fixed seed.
-Disk reads per device come from stage timing (\cref{sec:infra}), and agree with the containers' cgroup counters within 3\%.
+Disk reads per device come from stage timing (\cref{sec:infra}), and agree with the containers' cgroup counters within 3\% in the laptop test (\cref{sec:lowmem}).
 The baseline is prima.cpp's sequential order on the same ring, windows and chunk size, run by the same binary with the normal send rule (\cref{sec:protocol}).
 \todo{also compare against the baseline at its best chunk size from the sweep.}
 

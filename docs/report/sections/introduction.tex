@@ -16,7 +16,7 @@ We present \emph{prima-batched}, which pipelines the prompt through the ring. Ou
   \item \textbf{Per-chunk KV cache state.} Overlapping chunks across rounds silently corrupts llama.cpp's KV cache; we show the failure and fix it with a chunk table that restores each chunk's KV slot every round, keeping the output bit-for-bit identical (\cref{sec:kvstate}).
   \item \textbf{A protocol with no scheduler on the workers}: tagged messages and a send rule on the master only (\cref{sec:protocol}).
   \item \textbf{A cost model} bounding the speedup by total over bottleneck device time, which predicted our first cluster measurement within a few percent (\cref{sec:cost}).
-  \item \textbf{Infrastructure} for repeatable measurement on simulated home hardware, including ring-wide stage timing: about 10,900 of the 12,700 lines we wrote (\cref{sec:infra}).
+  \item \textbf{Infrastructure} for repeatable measurement on simulated home hardware, including ring-wide stage timing: about 12,600 of the 14,400 lines we wrote (\cref{sec:infra}).
 \end{itemize}
 On Llama-3.1-8B with too little memory to hold the model, pipelining cut prompt time from 400\,s to 130\,s (3.07$\times$), and each worker read 1\,GB from disk instead of 5--8\,GB (\cref{sec:lowmem}). When the model fits, it cut prompt time 1.41--1.46$\times$ with only two chunks (\cref{sec:results}). Output was identical in every cluster run.
 \todo{prod \code{hetero-4} headline.}

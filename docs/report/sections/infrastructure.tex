@@ -3,7 +3,7 @@
 
 We had no shared home cluster, and timing on one laptop is meaningless because devices sharing a processor slow each other down.
 So we built a simulated home cluster that anyone on the team can rebuild, and that records every run.
-At about 10,900 lines it is most of what we wrote (\cref{tab:infra-size}).
+At about 12,600 lines it is most of what we wrote (\cref{tab:infra-size}).
 
 \paragraph{Simulated home devices.}
 Each ring node is an EC2 instance running one container image, \code{prima-node}, built once per code version~\citep{merkel2014docker}.
@@ -28,9 +28,9 @@ One tool, \code{./penv}, wraps it all.
 
 \paragraph{CI.}
 Every push builds the image and runs a real three-node ring in Docker, checking every node did its share.
-Other jobs lint all shell scripts, check and validate Terraform, test \code{./penv}, and run the pipeline's 33 Python unit tests and shell tests against real log fixtures.
+Other jobs lint all shell scripts, check and validate Terraform, test \code{./penv}, and run the pipeline's 118 Python unit tests and shell tests against real log fixtures.
 Pull requests show the planned production changes; production changes only by a manual deploy.
-\todo{add test coverage once the coverage branch is merged.}
+The unit tests cover every line and branch of the pipeline's Python code; CI measures this with pytest-cov, fails below 100\%, and shows it as a badge in the README.
 
 \paragraph{Ring-wide stage timing.}
 With \code{PRIMA\_STAGE\_TIMING=1}, rank~0 attaches a timing record to the activations it sends; each device appends its own (rank, chunk, sub-graph; setup, wait, compute and prefetch time; bytes read from storage and major page faults; wall-clock receive and send) and forwards them.
@@ -54,14 +54,15 @@ Terraform & Bootstrap, environment and cluster modules, profiles & 39 & 2,054 \\
 Node scripts & Ring start-up, limits, network shaping, cold cache, idle shutdown, backups & 16 & 614 \\
 Local sandbox & Laptop ring, CI ring check, low-memory test & 5 & 681 \\
 \code{./penv} & One command for every environment, and its tests & 2 & 1,193 \\
-Data pipeline & Parser, ingest, stage summary, SQL schema and views & 13 & 1,622 \\
-Pipeline tests & Unit, load and run tests, log fixtures & 28 & 2,601 \\
-CI and image & Four workflows, Dockerfile & 5 & 429 \\
+Data pipeline & Parser, ingest, stage summary, SQL schema and views & 13 & 1,653 \\
+Pipeline tests & Unit, load and run tests, log fixtures & 32 & 3,379 \\
+Profiling & cProfile script for five pipeline functions, before/after profiles, analysis & 14 & 794 \\
+CI and image & Four workflows, Dockerfile & 5 & 468 \\
 Design docs & Infrastructure and pipelining design and plans & 9 & 1,750 \\
 \midrule
 Engine & \code{src/llama.cpp} (\cref{tab:steps}) & 1 & 1,079 \\
 \bottomrule
 \end{tabular}
-\caption{Lines we added since the fork, by component, excluding this report (129 files, about 12,700 lines including READMEs).}
+\caption{Lines we added since the fork, by component, excluding this report (149 files, about 14,400 lines including READMEs).}
 \label{tab:infra-size}
 \end{table}
