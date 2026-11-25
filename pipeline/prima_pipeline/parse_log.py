@@ -7,6 +7,8 @@ run is usable is clean.py's job.
 """
 
 import hashlib
+import itertools
+import math
 import re
 
 # Patterns that start with "\n" match at the start of a line, and are run on "\n" + text
@@ -18,18 +20,22 @@ import re
 # src/llama.cpp, llm_load_print_meta: "llm_load_print_meta: n_layer          = 32"
 META = re.compile(r"\nllm_load_print_meta: (\S.*?)\s*= (.*?)\s*$", re.M)
 
+# A number as llama-cli prints one ("5321.40", "512"). Not "[\d.]+", which matches a
+# corrupted "1.2.3" and then fails float(); the lookahead stops "0.8.1" matching as 0.8.
+NUM = r"(\d+(?:\.\d+)?)(?![\d.])"
+
 # src/llama.cpp, llama_perf_context_print
-LOAD = re.compile(r"llama_perf_context_print:\s+load time =\s*([\d.]+) ms")
+LOAD = re.compile(r"llama_perf_context_print:\s+load time =\s*" + NUM + " ms")
 PREFILL = re.compile(
-    r"llama_perf_context_print: prompt eval time =\s*([\d.]+) ms /\s*(\d+) tokens"
+    r"llama_perf_context_print: prompt eval time =\s*" + NUM + r" ms /\s*(\d+) tokens"
 )
 # ":\s+eval" so that "prompt eval time" doesn't match
-DECODE = re.compile(r"llama_perf_context_print:\s+eval time =\s*([\d.]+) ms /\s*(\d+) runs")
-TOTAL = re.compile(r"llama_perf_context_print:\s+total time =\s*([\d.]+) ms")
+DECODE = re.compile(r"llama_perf_context_print:\s+eval time =\s*" + NUM + r" ms /\s*(\d+) runs")
+TOTAL = re.compile(r"llama_perf_context_print:\s+total time =\s*" + NUM + " ms")
 
 # examples/main/main.cpp and common/sampling.cpp
 SEED = re.compile(r"^sampler seed: (\d+)", re.M)
-TEMP = re.compile(r"\btemp = ([\d.]+)")
+TEMP = re.compile(r"\btemp = " + NUM)
 GENERATE = re.compile(r"^generate: n_ctx = (\d+), n_batch = (\d+), n_predict = (-?\d+)", re.M)
 
 # Pipelined prompt processing logs one of these on stderr while the prompt is processed
@@ -64,6 +70,9 @@ STAGE = re.compile(r"\nstage_timing: (.*)")
 # so others are optional; a line cut short at a key boundary parses but lacks some.
 STAGE_KEYS = frozenset({"decode", "chunk", "rank", "n_tokens", "prep_us", "wait_us",
                         "compute_us", "post_us", "recv_wall_us", "send_wall_us"})
+# No real value comes near this: the largest are the wall clocks, in microseconds since
+# 1970 (about 1.7e15 in 2026; 2**53 is the year 2255)
+STAGE_MAX = 2**53
 
 PARAM_UNITS = {"K": 1e3, "M": 1e6, "B": 1e9, "T": 1e12}
 
@@ -105,8 +114,11 @@ def parse(text):
         out["rounds"] = first_int(HALDA_K, final)
         removed = {int(r) for r in REMOVED.findall(lined)}
         world = out["world"] or len(out["devices"]) or len(HALDA_DEVICE.findall(lined))
-        kept = [r for r in range(world) if r not in removed]
-        for i, w, g in HALDA_DEVICE.findall("\n" + final):
+        solved = HALDA_DEVICE.findall("\n" + final)
+        # Only as many surviving ranks as the final block lists: a corrupt "rank=0/99999999999"
+        # would otherwise build a list that long (MemoryError)
+        kept = list(itertools.islice((r for r in range(world) if r not in removed), len(solved)))
+        for i, w, g in solved:
             if int(i) < len(kept):
                 out["halda"][kept[int(i)]] = (int(w), int(g))
         for r in removed:
@@ -122,10 +134,11 @@ def parse_model(meta):
     if not meta:
         return None
     params = None
-    if m := re.match(r"([\d.]+) ([KMBT])", meta.get("model params", "")):
+    # isfinite: a 400-digit number is inf as a float, and round(inf) raises
+    if (m := re.match(NUM + " ([KMBT])", meta.get("model params", ""))) and math.isfinite(float(m[1])):
         params = round(float(m[1]) * PARAM_UNITS[m[2]])
     size_gib = None
-    if m := re.match(r"([\d.]+) (GiB|MiB)", meta.get("model size", "")):
+    if (m := re.match(NUM + " (GiB|MiB)", meta.get("model size", ""))) and math.isfinite(float(m[1])):
         size_gib = float(m[1]) / (1024 if m[2] == "MiB" else 1)
     return {
         "name": meta.get("general.name"),
@@ -153,8 +166,10 @@ def parse_device_table(text):
         start = next(i for i, line in enumerate(lines) if line.startswith("| Property"))
     except StopIteration:
         return {}
-    ranks = [int(c.split()[1]) for c in cells(lines[start])[1:] if c.startswith("Rank")]
-    devices = {r: {} for r in ranks}
+    # "Rank 3". A header cell cut or edited to "Rank" alone gets None, not an IndexError,
+    # and its column is skipped; the other columns keep their positions.
+    ranks = [int(m[1]) if (m := re.fullmatch(r"Rank (\d+)", c)) else None for c in cells(lines[start])[1:]]
+    devices = {r: {} for r in ranks if r is not None}
     for line in lines[start + 1:]:
         if line.startswith("---"):
             continue
@@ -162,7 +177,8 @@ def parse_device_table(text):
             break
         row = cells(line)
         for rank, value in zip(ranks, row[1:]):
-            devices[rank][row[0]] = value
+            if rank is not None:
+                devices[rank][row[0]] = value
     return devices
 
 
@@ -180,7 +196,9 @@ def parse_stage_timings(text):
             record = {k: int(v) for k, v in (kv.split("=") for kv in line.split())}
         except ValueError:
             continue  # a cut-off line at the end of a killed run
-        if STAGE_KEYS <= record.keys():  # else cut off between keys: "decode=0 chunk=0 rank=1"
+        # Skip a record cut off between keys ("decode=0 chunk=0 rank=1"), or with a value no
+        # real run prints: summing a 400-digit one would overflow a float.
+        if STAGE_KEYS <= record.keys() and all(abs(v) < STAGE_MAX for v in record.values()):
             stages.append(record)
     return stages
 

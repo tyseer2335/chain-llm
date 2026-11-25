@@ -27,9 +27,13 @@ So each value in meta.json ends up one of three ways:
             null, and the run is flagged bad_meta_value.
   kept      everything else, unchanged.
 
-Values in rank0.log are printed by our own C++ code and are trusted, except for NUL
-characters (Postgres text and jsonb can't hold them) and stage lines cut short
-(parse_log drops those).
+rank0.log is printed by our own C++ code, but a crashed, cut-off or hand-edited log can
+hold anything, so the same promise covers it. A malformed number ("1.2.3") reads as
+missing. A number the run is stored with that doesn't fit its column (a 12-digit token
+count, an infinite time), or a ring of more than 32 devices, rejects the run. A device
+measurement that doesn't fit becomes null. NUL characters are dropped, since Postgres
+text and jsonb can't hold them, and parse_log skips stage lines that are cut short or
+hold impossible values.
 
 Edge cases and their tests
 --------------------------
@@ -60,8 +64,16 @@ runs that has to come out right. Tests marked + check correct input, - check bad
   numbers written as text ("128", " 400 ")              test_numbers_written_as_text_are_kept           R +
   stage timing line cut short at a key boundary         test_cut_off_stage_line_is_skipped              C -
   NUL bytes and invalid UTF-8 in rank0.log              test_log_with_nul_and_invalid_utf8              C -
+  malformed numbers in rank0.log: "1.2.3 ms",           test_malformed_log_numbers                      C -
+    "1..5", "temp = 0.8.1", a 400-digit model size
+  log numbers too big for their columns: a 12-digit     test_log_numbers_too_big_for_their_columns      C -
+    token count, n_layer, temp = 1e50, a Halda window
+  a ring of more than 32 devices (rank=0/1000)          test_more_devices_than_prima_supports           C -
+  device table: a "Rank" header with no number, NaN,    test_device_table_oddities_become_null          C -
+    inf and oversized measurements
   every meta.json key x every bad value                 test_no_meta_value_breaks_build_or_load         C -
   every node field x every bad value                    test_no_node_value_breaks_build_or_load         C -
+  every number in rank0.log x every bad value           test_no_log_number_breaks_build_or_load         C -
   a broken run among good ones                          test_one_broken_run_does_not_stop_ingest        C -
   build() raising anyway (a future bug)                 test_ingest_survives_an_exception_in_build      C -
 """
@@ -79,7 +91,12 @@ from . import parse_log, stages
 STAMP = re.compile(r"^(\d{8}T\d{6}Z)")
 
 INT_MAX = 2**31 - 1  # Postgres integer
-MAX_WINDOWS = 32  # prima.cpp's limit on --layer-window entries (common/arg.cpp)
+# prima.cpp keeps one layer window per device in a 32-entry array (common/common.h), and
+# --layer-window takes at most 32 values (common/arg.cpp)
+MAX_WINDOWS = 32
+# Largest magnitude each column type in sql/schema.sql holds (real is 4-byte float)
+COLUMN_MAX = {"integer": 2**31, "bigint": 2**63, "real": 3.4e38, "double": 1.7e308,
+              "numeric(10, 3)": 10**7}
 
 # Halda's device-table rows we keep as columns (the full table goes in run_devices.profile)
 DEVICE_COLUMNS = {
@@ -183,6 +200,10 @@ def build(folder, env_default, known_prompts):
         except ValueError:  # test: test_layer_window_prima_would_refuse
             shown = repr(meta.get("layer_window"))[:80]  # repr escapes NUL and lone surrogates
             out.reasons.append(f"layer_window in meta is not a list of positive layer counts: {shown}")
+    # numbers from the log the run is stored with (test: test_log_numbers_too_big_for_their_columns)
+    too_big = dict.fromkeys(name for name, value, kind in log_numbers(log) if not fits(value, kind))
+    if too_big:
+        out.reasons.append("number out of range in rank0.log: " + ", ".join(too_big))
     if out.reasons:
         return out
 
@@ -197,6 +218,9 @@ def build(folder, env_default, known_prompts):
 
     halda = log["halda"]
     world = max(len(cluster_nodes), len(log["devices"]), len(halda), log["world"] or 1)
+    if world > MAX_WINDOWS:  # also keeps a corrupt "rank=0/99999" from making 99999 rows
+        out.reasons.append(f"{world} devices: more than prima.cpp can run ({MAX_WINDOWS})")
+        return out  # test: test_more_devices_than_prima_supports
     layer_window = [halda.get(r, (0, 0))[0] for r in range(world)] if halda else meta_window
     active = sum(1 for w in layer_window if w > 0) if layer_window else world
     scheduler = "halda" if halda else "fixed"
@@ -295,7 +319,8 @@ def build(folder, env_default, known_prompts):
         row["prefill_wait_ms"] = st.get("wait_ms")
         row["prefill_prefetch_ms"] = st.get("post_ms")
         row["prefill_disk_read_mb"] = st.get("disk_mb")
-        row["prefill_majflt"] = st.get("majflt")
+        # a sum over the device's records: a corrupt log could push it past bigint
+        row["prefill_majflt"] = st.get("majflt") if fits(st.get("majflt"), "bigint") else None
         out.devices.append(row)
     if dropped:
         flags.append("bad_meta_value")  # the same list as out.run["flags"]
@@ -405,12 +430,48 @@ def as_text(value):
 
 
 def convert(value, kind):
+    """A measurement from Halda's device table as `kind`, or None if it is missing, not a
+    number, NaN or infinite, or too big for an integer column (C printf prints "nan" and
+    "inf"). Test: test_device_table_oddities_become_null."""
     if value is None or value == "":
         return None
     try:
-        return kind(value)
+        v = kind(value)
     except ValueError:
         return None
+    if kind is int:
+        return v if abs(v) <= INT_MAX else None
+    if kind is float:
+        return v if math.isfinite(v) else None
+    return v  # str: the device name
+
+
+def log_numbers(log):
+    """(column, value, column type) for each number from the log that build() stores."""
+    model = log["model"] or {}
+    yield from [
+        ("prompt_tokens", log["prompt_tokens"], "integer"), ("decode_steps", log["decode_steps"], "integer"),
+        ("ctx", log["ctx"], "integer"), ("n_batch", log["n_batch"], "integer"),
+        ("n_predict", log["n_predict"], "integer"), ("seed", log["seed"], "bigint"),
+        ("rounds", log["rounds"], "integer"), ("world", log["world"], "integer"),
+        ("temperature", log["temperature"], "real"), ("load_ms", log["load_ms"], "double"),
+        ("ttft_ms", log["prefill_ms"], "double"), ("decode_ms", log["decode_ms"], "double"),
+        ("total_ms", log["total_ms"], "double"), ("num_layers", model.get("num_layers"), "integer"),
+        ("hidden_dim", model.get("hidden_dim"), "integer"), ("param_count", model.get("param_count"), "bigint"),
+        ("size_gib", model.get("size_gib"), "numeric(10, 3)"),
+    ]
+    for window, gpu in log["halda"].values():
+        yield ("layer_window", window, "integer")
+        yield ("gpu_layers", gpu, "integer")
+
+
+def fits(value, kind):
+    """Does `value` fit a column of type `kind`? None (null) always does."""
+    if value is None:
+        return True
+    if isinstance(value, float) and not math.isfinite(value):  # "9" * 400 parses as inf
+        return False
+    return abs(value) < COLUMN_MAX[kind]
 
 
 def parse_time(value):

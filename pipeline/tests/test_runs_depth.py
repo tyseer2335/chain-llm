@@ -47,6 +47,8 @@ BAD_VALUES = [
     "", " ", "x", "-4", "8 8", "\x00", "\ud800", "9" * 400,
     [], [None], ["x"], {}, {"a": 1},
 ]
+# What a crash, a cut-off upload or a hand edit can leave where rank0.log prints a number
+LOG_VALUES = ["", "0", "-1", "1.2.3", "1..5", ".5", "nan", "inf", "x", "0.000001", "99999999999", "9" * 400]
 
 
 # --- what Postgres will accept ------------------------------------------------
@@ -82,7 +84,7 @@ def postgres_reads(kind, text):
         if kind.startswith("numeric"):
             p, s = map(int, re.findall(r"\d+", kind))
             return math.isfinite(x) and abs(round(x, s)) < 10 ** (p - s)
-        return math.isfinite(x)
+        return math.isfinite(x) and (kind != "real" or abs(x) < 3.4e38)  # real is a 4-byte float
     if kind == "timestamptz":
         try:
             return datetime.fromisoformat(text).tzinfo is not None
@@ -388,12 +390,75 @@ class Nulled(Case):
         self.assertNotEqual(r.log_sha256, runs.build(GOOD, ENV, PROMPT_IDS).log_sha256)
 
 
+# --- bad numbers in rank0.log ----------------------------------------------------------
+
+def sub(pattern, value):
+    """A log edit: put `value` in place of the first match of `pattern`'s one group."""
+    def edit(text):
+        m = re.search(pattern, text)
+        assert m, pattern  # the fixture must have the field, or the test proves nothing
+        return text[:m.start(1)] + value + text[m.end(1):]
+    return edit
+
+
+class LogInput(Case):
+    """rank0.log comes from our C++ code, but a crash, a cut-off upload or a hand edit can
+    leave anything in it. Each of these used to raise or roll back the load."""
+
+    def test_malformed_log_numbers(self):
+        """"[\\d.]+" matched "1.2.3", and float() then raised. A malformed number now
+        reads as missing, with the usual consequence for that field."""
+        r = self.rejected(self.copy(log=sub(r"prompt eval time =\s*([\d.]+)", "1.2.3")),
+                          "no prefill timing in log")
+        r = self.accepted(self.copy(log=sub(r"load time =\s*([\d.]+)", "1..5")))
+        self.assertIsNone(r.run["load_ms"])
+        r = self.accepted(self.copy(log=sub(r"temp = ([\d.]+)", "0.8.1")))
+        self.assertIsNone(r.run["temperature"])
+        self.assertIn("sampled_output", r.run["flags"])  # unknown temperature: outputs can't be compared
+        r = self.accepted(self.copy(log=sub(r"model params\s+= ([\d.]+)", "9" * 400)))  # inf; round(inf) raised
+        self.assertIsNone(r.model["param_count"])
+
+    def test_log_numbers_too_big_for_their_columns(self):
+        """Values that parse but don't fit their column would have rolled back the load."""
+        for pattern, value, column in [
+            (r"ms /\s*(\d+) tokens", "999999999999", "prompt_tokens"),
+            (r"n_layer\s+= (\d+)", "99999999999", "num_layers"),
+            (r"temp = ([\d.]+)", "1" + "0" * 50, "temperature"),  # too big for a 4-byte real
+            (r"total time =\s*([\d.]+)", "9" * 400, "total_ms"),  # inf
+            (r"N Layer Window : (\d+)", "99999999999", "layer_window"),
+        ]:
+            with self.subTest(column=column):
+                r = self.rejected(self.copy(log=sub(pattern, value)), "number out of range in rank0.log: ")
+                self.assertIn(column, r.reasons[0])
+
+    def test_more_devices_than_prima_supports(self):
+        """prima.cpp holds one layer window per device in a 32-entry array, so a log
+        claiming more is corrupt. A world of 99999 also built 99999 device rows."""
+        r = self.accepted(self.copy(log=sub(r"rank=0/(\d+)", "32")))  # the most prima.cpp can run
+        self.assertEqual(len(r.devices), 32)
+        self.rejected(self.copy(log=sub(r"rank=0/(\d+)", "1000")), "1000 devices: more than prima.cpp can run")
+        self.rejected(self.copy(log=sub(r"rank=0/(\d+)", "99999999999")), "number out of range in rank0.log: world")
+
+    def test_device_table_oddities_become_null(self):
+        """Halda's table is a measurement, so a bad cell nulls that cell, not the run.
+        C's printf writes "nan" and "inf"; a header cut to "Rank" raised IndexError."""
+        log = sub(r"\| (Rank 1)", "Rank")
+        for pattern, value in [(r"GFLOPS\)\s*\| (\S+)", "nan"), (r"Number of CPU cores\s+\| (\S+)", "99999999999"),
+                               (r"Disk Read Seq Speed \(GB/s\)\s+\| (\S+)", "inf")]:
+            log = (lambda edit, inner: lambda text: edit(inner(text)))(sub(pattern, value), log)
+        r = self.accepted(self.copy(log=log))
+        d = r.devices
+        self.assertEqual((d[0]["cpu_gflops_f32"], d[0]["cpu_cores"], d[0]["disk_read_seq_gbps"]), (None, None, None))
+        self.assertIsNone(d[1]["device_name"])  # its column has no rank, so it is skipped
+        self.assertEqual(d[3]["cpu_gflops_q4k"], 40.7)  # the other columns keep their places
+
+
 # --- every key, every bad value ------------------------------------------------------
 
 class NoInputBreaksIt(Case):
     """The promise in runs.py, checked exhaustively instead of case by case: for every
-    meta.json key and every value in BAD_VALUES, build() returns, and what it returns
-    loads. This is what anyone hunting for edge cases would try next."""
+    meta.json key, node field and number in rank0.log, and every bad value, build()
+    returns, and what it returns loads."""
 
     def test_no_meta_value_breaks_build_or_load(self):
         for source in (GOOD, PIPELINED):  # Halda's split, and a fixed split with stage timing
@@ -420,6 +485,26 @@ class NoInputBreaksIt(Case):
                     r = self.accepted(self.copy(meta={"cluster": edited}))
                     if r.devices[1][column] is None and value not in (None, ""):
                         self.assertIn("bad_meta_value", r.run["flags"])
+
+    def test_no_log_number_breaks_build_or_load(self):
+        """The same for rank0.log: every number the parser reads, replaced by each of
+        LOG_VALUES. Each pattern's group is the number as the fixture prints it."""
+        fields = {GOOD: [
+            r"load time =\s*([\d.]+)", r"prompt eval time =\s*([\d.]+)", r"ms /\s*(\d+) tokens",
+            r":\s+eval time =\s*([\d.]+)", r"ms /\s*(\d+) runs", r"total time =\s*([\d.]+)",
+            r"temp = ([\d.]+)", r"sampler seed: (\d+)", r"n_ctx = (\d+)", r"n_batch = (\d+)",
+            r"n_predict = (-?\d+)", r"rank=0/(\d+)", r"n_layer\s+= (\d+)", r"n_embd\s+= (\d+)",
+            r"model params\s+= ([\d.]+)", r"model size\s+= ([\d.]+)", r"- k = (\d+)",
+            r"Device Index\s+: (\d+)", r"N Layer Window : (\d+)", r"N GPU Layers\s+: (\d+)",
+            r"\| Rank (\d+)", r"Number of CPU cores\s+\| (\S+)", r"GFLOPS\)\s*\| (\S+)",
+        ], PIPELINED: [r"compute_us=(\d+)", r"n_tokens=(\d+)", r"chunk=(\d+)", r"rank=(\d+) sub"]}
+        for source, patterns in fields.items():
+            for pattern in patterns:
+                for value in LOG_VALUES:
+                    with self.subTest(field=pattern, value=value[:12]):
+                        r = self.build(self.copy(source, log=sub(pattern, value)))
+                        self.assertTrue(r.ok or r.reasons)
+                        self.assertLoads(r)
 
 
 # --- one bad run among many ----------------------------------------------------------
