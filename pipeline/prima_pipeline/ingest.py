@@ -60,7 +60,15 @@ def ingest(raw, out, env):
     seen_logs = {}
     folders = sorted(p for p in (raw / "runs").glob("*") if p.is_dir()) if (raw / "runs").is_dir() else []
     for folder in folders:
-        r = run_rows.build(folder, env, prompts)
+        try:
+            r = run_rows.build(folder, env, prompts)
+        except Exception as e:
+            # build() handles every input it knows of (runs.py, "What build() promises").
+            # Should a future bug make it raise anyway, lose that one run, with the error
+            # as its reason, rather than every run in the bucket. repr escapes characters
+            # the CSV can't hold. Test: test_ingest_survives_an_exception_in_build.
+            r = run_rows.Run(run_id=folder.name, raw_key=f"runs/{folder.name}/",
+                             reasons=[f"pipeline error: {e!r}"[:300]])
         # Dedupe: the same log uploaded twice (e.g. copied between run folders)
         if r.log_sha256 and r.log_sha256 in seen_logs:
             r.reasons = [f"duplicate of run {seen_logs[r.log_sha256]} (identical rank0.log)"]

@@ -60,6 +60,10 @@ HALDA_DEVICE = re.compile(
 # src/llama.cpp, llama_perf_context_print (only with PRIMA_STAGE_TIMING=1 on rank 0):
 # "stage_timing: decode=1 chunk=0 rank=1 sub=0 n_tokens=256 prep_us=3600 wait_us=6959 ..."
 STAGE = re.compile(r"\nstage_timing: (.*)")
+# What stages.summarize reads from every record. Later builds add keys (read_kb, majflt),
+# so others are optional; a line cut short at a key boundary parses but lacks some.
+STAGE_KEYS = frozenset({"decode", "chunk", "rank", "n_tokens", "prep_us", "wait_us",
+                        "compute_us", "post_us", "recv_wall_us", "send_wall_us"})
 
 PARAM_UNITS = {"K": 1e3, "M": 1e6, "B": 1e9, "T": 1e12}
 
@@ -173,9 +177,11 @@ def parse_stage_timings(text):
     stages = []
     for line in STAGE.findall("\n" + text):
         try:
-            stages.append({k: int(v) for k, v in (kv.split("=") for kv in line.split())})
+            record = {k: int(v) for k, v in (kv.split("=") for kv in line.split())}
         except ValueError:
             continue  # a cut-off line at the end of a killed run
+        if STAGE_KEYS <= record.keys():  # else cut off between keys: "decode=0 chunk=0 rank=1"
+            stages.append(record)
     return stages
 
 
