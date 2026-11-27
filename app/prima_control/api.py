@@ -18,14 +18,49 @@ ACTIONS = {
 
 
 class Api:
-    def __init__(self, controller):
-        self._c = controller
-
     def call(self, name, args=None):
         if name not in ACTIONS:
             raise ValueError("unknown action: " + str(name))
         result = getattr(self._c, name)(*(args or []))
         return result if isinstance(result, (bool, int, str, type(None))) else True
+
+    # UI preferences the window should remember between runs (its own storage may not:
+    # pywebview can serve the page from a new port each time). Only these keys and values.
+    PREFS = {"mode": ("system", "light", "dark")}
+
+    def __init__(self, controller, prefs_file=None):
+        self._c = controller
+        self._prefs_file = Path(prefs_file) if prefs_file else None
+
+    def _prefs_path(self):
+        if self._prefs_file is None:
+            from .ssh import app_dir
+            self._prefs_file = app_dir() / "ui.json"
+        return self._prefs_file
+
+    def get_pref(self, key):
+        """A remembered UI preference, or None."""
+        if key not in self.PREFS:
+            return None
+        try:
+            value = json.loads(self._prefs_path().read_text()).get(key)
+        except (OSError, ValueError, AttributeError):
+            return None
+        return value if value in self.PREFS[key] else None
+
+    def set_pref(self, key, value):
+        if key not in self.PREFS or value not in self.PREFS[key]:
+            return False
+        path = self._prefs_path()
+        try:
+            prefs = json.loads(path.read_text())
+            if not isinstance(prefs, dict):
+                prefs = {}
+        except (OSError, ValueError):
+            prefs = {}
+        prefs[key] = value
+        path.write_text(json.dumps(prefs))
+        return True
 
     def pick_model_file(self):
         """The desktop window's file dialog for a .gguf; its path, or "" if cancelled."""

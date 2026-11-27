@@ -4,6 +4,8 @@ A desktop app for running prima.cpp on your own laptops, instead of typing comma
 
 prima.cpp itself is unchanged: the app runs the same `llama-cli` / `llama-server` commands that `infra/node/start-ring.sh` builds, and the "Show commands" panel shows them.
 
+It has a light and a dark mode (System follows Windows; the switch is at the bottom of the sidebar and the choice is remembered). Screenshots of each screen, taken in demo mode, are in [docs/screenshots](docs/screenshots/). The fonts (Host Grotesk, Atkinson Hyperlegible Mono, both under the SIL Open Font License) ship in `prima_control/ui/fonts/`, so the app needs no internet connection.
+
 ## Start it
 
 On Windows, double-click `app\run.bat` (or run it from a terminal). The first start sets up a Python environment in `app\.venv`; after that it opens straight away.

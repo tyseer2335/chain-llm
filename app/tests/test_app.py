@@ -385,6 +385,23 @@ class Settings(unittest.TestCase):
             self.assertEqual([d.label for d in c2.devices], ["A"])
             self.assertEqual((c2.chunk, c2.split_mode), (256, "halda"))
 
+    def test_the_window_remembers_light_or_dark(self):
+        from prima_control.api import Api
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "ui.json"
+            api = Api(Controller(demo=True), prefs_file=f)
+            self.assertIsNone(api.get_pref("mode"))  # nothing saved yet: the UI follows Windows
+            for mode in ("dark", "light", "system"):
+                self.assertTrue(api.set_pref("mode", mode))
+                self.assertEqual(Api(None, prefs_file=f).get_pref("mode"), mode)  # a new window reads it back
+            self.assertFalse(api.set_pref("mode", "neon"))  # only the three choices
+            self.assertFalse(api.set_pref("anything", "dark"))  # only known keys
+            self.assertEqual(api.get_pref("mode"), "system")
+            f.write_text("not json")
+            self.assertIsNone(api.get_pref("mode"))  # a broken file is ignored, not a crash
+            self.assertTrue(api.set_pref("mode", "dark"))
+            self.assertEqual(api.get_pref("mode"), "dark")
+
 
 if __name__ == "__main__":
     unittest.main()
