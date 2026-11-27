@@ -1,0 +1,3 @@
+.venv/
+# the launcher; the top-level .gitignore ignores *.bat
+!run.bat

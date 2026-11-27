@@ -1,0 +1,390 @@
+"""Tests for prima control (standard library only):
+
+    cd app && python -m unittest discover -s tests -v
+
+The unit tests cover what the app sends over SSH and how it reads the answers. The flow
+tests drive the whole app against the demo cluster (prima_control/demo.py), which answers
+the same commands and writes logs in prima.cpp's formats.
+"""
+
+import shlex
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from prima_control import demo, models, ring  # noqa: E402
+from prima_control.controller import Controller  # noqa: E402
+from prima_control.devices import parse_probe, probe_command, sh_path  # noqa: E402
+
+demo.SPEED = 400  # make the simulated cluster fast for tests
+
+
+def wait(cond, secs=30):
+    end = time.time() + secs
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.05)
+    raise AssertionError("timed out")
+
+
+class Paths(unittest.TestCase):
+    def test_home_paths_expand_on_the_device(self):
+        self.assertEqual(sh_path("~/prima.cpp"), '"$HOME/prima.cpp"')
+        self.assertEqual(sh_path("~/my models"), '"$HOME/my models"')
+        self.assertEqual(sh_path('~/a"b$c'), '"$HOME/a\\"b\\$c"')  # no breaking out of the quotes
+        self.assertEqual(sh_path("/opt/prima"), "/opt/prima")
+        self.assertEqual(sh_path("/opt/my prima"), "'/opt/my prima'")
+
+    def test_probe_uses_the_given_folders(self):
+        cmd = probe_command("~/src/prima", "/data/models")
+        self.assertIn('D="$HOME/src/prima"', cmd)
+        self.assertIn("for f in /data/models/*.gguf", cmd)
+
+
+class ProbeParsing(unittest.TestCase):
+    def test_linux_with_highs_and_models(self):
+        p = parse_probe("os=Linux\narch=x86_64\ndistro=Ubuntu 24.04 LTS\ncores=12\nmem_total_kb=33554432\n"
+                        "mem_avail_kb=27367833\nprima_cli=1\nprima_server=1\nhighs=1\n"
+                        "model=Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf\t4920739232\nhome=/home/prima\nprobe=done\n")
+        self.assertTrue(p.ok and p.prima and p.highs and not p.windows)
+        self.assertEqual((p.distro, p.cores, round(p.mem_total_gb), round(p.mem_avail_gb, 1)), ("Ubuntu 24.04 LTS", 12, 32, 26.1))
+        self.assertEqual(p.models, {"Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf": 4920739232})
+        self.assertEqual(p.home, "/home/prima")
+
+    def test_mac_without_prima(self):
+        p = parse_probe("os=Darwin\ndistro=macOS 14.6\ncores=8\nmem_total_kb=8388608\nmem_avail_kb=4823449\nhome=/Users/x\nprobe=done\n")
+        self.assertTrue(p.ok)
+        self.assertFalse(p.prima)
+        self.assertEqual(p.distro, "macOS 14.6")
+
+    def test_only_one_program_is_not_enough(self):
+        p = parse_probe("os=Linux\nprima_cli=1\nprobe=done\n")
+        self.assertFalse(p.prima)  # llama-server is needed on rank 0, llama-cli on the rest
+
+    def test_windows_openssh(self):
+        p = parse_probe("", "'uname' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n")
+        self.assertTrue(p.windows)
+        self.assertTrue(parse_probe("os=MINGW64_NT-10.0\nprobe=done\n").windows)
+
+    def test_a_cut_off_answer_is_not_ok(self):
+        self.assertFalse(parse_probe("os=Linux\ncores=4\n").ok)
+
+    def test_distro_falls_back_to_the_os(self):
+        self.assertEqual(parse_probe("os=Linux\nprobe=done\n").distro, "Linux")
+
+
+class Commands(unittest.TestCase):
+    def setUp(self):
+        self.ring = [ring.Member("10.0.0.1", "~/prima.cpp", "~/models", 12),
+                     ring.Member("10.0.0.2", "~/prima.cpp", "~/models", 8),
+                     ring.Member("10.0.0.3", "/opt/prima", "/data/models", 4)]
+        self.s = ring.RingSettings("M.gguf", layer_window=[12, 12, 8], pipelining=True, chunk=256, depth=4, ctx=4096)
+
+    def test_rank0_runs_the_server_with_the_split(self):
+        prog, args = ring.rank_args(self.ring, 0, self.s)
+        self.assertEqual(prog, "llama-server")
+        self.assertEqual(args, ["-m", "~/models/M.gguf", "--world", "3", "--rank", "0", "--master", "10.0.0.1",
+                                "--next", "10.0.0.2", "-t", "12", "--prefetch", "-ub", "256", "-c", "4096",
+                                "--host", "0.0.0.0", "--port", "8080", "--layer-window", "12,12,8"])
+        self.assertEqual(ring.rank_env(0, self.s), {"PRIMA_PIPELINE": "1", "PRIMA_PIPELINE_DEPTH": "4"})
+
+    def test_workers_and_the_ring_closing(self):
+        prog, args = ring.rank_args(self.ring, 2, self.s)
+        self.assertEqual(prog, "llama-cli")
+        self.assertIn("--next", args)
+        self.assertEqual(args[args.index("--next") + 1], "10.0.0.1")  # last rank hands back to rank 0
+        self.assertEqual(args[args.index("--master") + 1], "10.0.0.1")
+        self.assertNotIn("--layer-window", args)  # only rank 0 takes the split
+        self.assertEqual(args[args.index("-ub") + 1], "256")  # every rank uses the same chunk size
+        self.assertEqual(ring.rank_env(2, self.s), {})  # pipelining is set on rank 0 only
+
+    def test_halda_leaves_out_the_window(self):
+        s = ring.RingSettings("M.gguf", layer_window=None)
+        self.assertNotIn("--layer-window", ring.rank_args(self.ring, 0, s)[1])
+
+    def test_pipelining_off_sets_nothing(self):
+        s = ring.RingSettings("M.gguf", pipelining=False)
+        self.assertEqual(ring.rank_env(0, s), {})
+
+    def test_big_chunks_raise_the_batch_too(self):
+        s = ring.RingSettings("M.gguf", chunk=4096)
+        args = ring.rank_args(self.ring, 1, s)[1]
+        self.assertEqual(args[args.index("-b") + 1], "4096")  # as start-ring.sh does
+
+    def test_benchmark_rank0_uses_the_cli_with_stage_timing(self):
+        prog, args = ring.rank_args(self.ring, 0, self.s, "cli", n_predict=16, prompt_file="/home/p/.prima-control/prompt.txt")
+        self.assertEqual(prog, "llama-cli")
+        self.assertEqual(args[args.index("-f") + 1], "/home/p/.prima-control/prompt.txt")
+        self.assertIn("PRIMA_STAGE_TIMING=1", ring.launch_command(self.ring, 0, self.s, "cli", stage_timing=True,
+                                                                  prompt_file="/p.txt"))
+
+    def test_launch_is_detached_and_logged(self):
+        cmd = ring.launch_command(self.ring, 1, self.s)
+        self.assertTrue(cmd.startswith('mkdir -p "$HOME/.prima-control" && cd "$HOME/prima.cpp" && nohup env'))
+        self.assertIn('> "$HOME/.prima-control/rank1.log" 2>&1 < /dev/null & echo $!', cmd)
+        self.assertIn('-m "$HOME/models/M.gguf"', cmd)
+
+    def test_extra_flags_pass_through_but_cannot_inject(self):
+        s = ring.RingSettings("M.gguf", extra_args="--data-port 9100 '; rm -rf ~'")
+        cmd = ring.launch_command(self.ring, 1, s)
+        self.assertIn("--data-port 9100", cmd)
+        self.assertIn(shlex.quote("; rm -rf ~"), cmd)  # one quoted argument, not a shell command
+
+    def test_stop_and_status_commands_take_numbers_only(self):
+        self.assertEqual(ring.stop_command("123"), "kill 123 2>/dev/null; sleep 1; kill -9 123 2>/dev/null; true")
+        with self.assertRaises(ValueError):
+            ring.stop_command("1; reboot")
+
+    def test_log_status(self):
+        self.assertEqual(ring.log_status("...\nUsing window size: 12, GPU layers: 0\n")["window"], 12)
+        st = ring.log_status("llama_model_load: error loading model: failed to open M.gguf\n")
+        self.assertIn("error loading model", st["error"])
+        self.assertIsNone(ring.log_status("starting\n")["window"])
+
+    def test_ports(self):
+        self.assertEqual(ring.ports_line(4), "9000-9003 and 10000-10003")
+
+
+class Models(unittest.TestCase):
+    def test_presets_and_names(self):
+        self.assertEqual(models.resolve("llama3.1-8b").file, "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf")
+        m = models.resolve("bartowski/Foo-GGUF:Foo-Q4_K_M.gguf")
+        self.assertEqual((m.file, m.url), ("Foo-Q4_K_M.gguf", "https://huggingface.co/bartowski/Foo-GGUF/resolve/main/Foo-Q4_K_M.gguf"))
+        m = models.resolve("https://huggingface.co/a/b/blob/main/x.gguf")
+        self.assertEqual(m.url, "https://huggingface.co/a/b/resolve/main/x.gguf")  # page links become download links
+        self.assertEqual(models.resolve("https://huggingface.co/bartowski/Meta-Llama-3.1-8B-Instruct-GGUF/resolve/main/"
+                                        "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf").label, "Llama 3.1 8B Instruct")
+
+    def test_rejects(self):
+        for bad in ("not a model", "a/b:file.bin", "https://huggingface.co/a/b/resolve/main/x$(id).gguf"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                models.resolve(bad)
+
+
+class Flow(unittest.TestCase):
+    """The whole app against the demo cluster."""
+
+    def setUp(self):
+        self.c = Controller(demo=True)
+        wait(lambda: not any(d.status in ("new", "checking") for d in self.c.devices))
+
+    def tearDown(self):
+        self.c.stop_ring()
+
+    def by(self, label):
+        return next(d for d in self.c.devices if d.label == label)
+
+    def fix_devices_and_model(self):
+        c = self.c
+        for d in c.devices:
+            if d.status in ("unreachable", "noprima"):
+                c.check(d.id)
+        wait(lambda: not any(d.status in ("new", "checking") for d in c.devices))
+        c.copy_model(c.model_file)
+        wait(lambda: c.copy and c.copy["pct"] >= 100 and not any(d.status in ("new", "checking") for d in c.devices), 60)
+
+    def test_first_check_finds_every_kind_of_device(self):
+        s = {d.label: d.status for d in self.c.devices}
+        self.assertEqual(s, {"Ubuntu desktop": "ready", "MacBook Air": "ready", "ThinkPad": "noprima",
+                             "Android phone": "unreachable", "Old desktop": "windows"})
+        snap = self.c.snapshot()
+        row = next(r for r in snap["devices"] if r["label"] == "Android phone")
+        self.assertEqual(row["status"], "Can't connect")
+        self.assertIn("Connection refused", row["detail"])
+        self.assertEqual(row["action"]["label"], "Retry")
+        self.assertEqual(snap["selectedLine"], "2 devices selected")  # only ready ones count
+
+    def test_add_device_validation(self):
+        c = self.c
+        for host, user, port, want in [("999.1.1.1", "u", 22, "IP address"), ("192.168.1.20", "u", 22, "already"),
+                                       ("10.0.0.9", "", 22, "SSH user"), ("10.0.0.9", "u", 70000, "port"),
+                                       ("10.0.0.9", "u; rm", 22, "SSH user")]:
+            with self.subTest(host=host, user=user, port=port):
+                self.assertFalse(c.add_device(host, user, port))
+                self.assertIn(want, c.add_msg["text"])
+        self.assertTrue(c.add_device("10.0.0.9", "prima", "22", label="Spare laptop"))
+        wait(lambda: self.by("Spare laptop").status == "ready")
+        self.assertIn(self.by("Spare laptop").id, c.selected)
+        self.assertTrue(c.add_device("10.0.0.99", "prima", 22))
+        wait(lambda: self.by("10.0.0.99").status == "unreachable")
+        self.assertIn("timed out", self.by("10.0.0.99").error)
+        c.remove_device(self.by("10.0.0.99").id)
+        self.assertFalse(any(d.label == "10.0.0.99" for d in c.devices))
+
+    def test_start_is_blocked_until_the_model_is_everywhere(self):
+        c = self.c
+        for d in c.devices:
+            if d.status in ("unreachable", "noprima"):
+                c.check(d.id)
+        wait(lambda: not any(d.status in ("new", "checking") for d in c.devices))
+        self.assertIn("missing on ThinkPad, Android phone", c.start_problems())
+        self.assertFalse(c.start_ring())
+        c.copy_model(c.model_file)
+        wait(lambda: c.copy and c.copy["pct"] >= 100 and not any(d.status in ("new", "checking") for d in c.devices), 60)
+        self.assertEqual(c.start_problems(), "")
+
+    def local_gguf(self, name, size=1234):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / name
+        path.write_bytes(b"\0" * size)
+        return str(path)
+
+    def test_upload_from_this_computer_goes_only_where_missing(self):
+        c = self.c
+        qwen = "qwen2.5-3b-instruct-q4_k_m.gguf"  # the Ubuntu desktop has it, the MacBook doesn't
+        self.assertTrue(c.upload_model(self.local_gguf(qwen), qwen))
+        self.assertEqual(c.model_file, qwen)
+        self.assertEqual(c.copy["targets"], [self.by("MacBook Air").id])
+        wait(lambda: c.copy["pct"] >= 100 and not any(d.status in ("new", "checking") for d in c.devices), 30)
+        self.assertEqual(c.copy["error"], "")
+        self.assertIn(qwen, self.by("MacBook Air").probe.models)
+        self.assertEqual(c.start_problems(), "")
+        self.assertTrue(any("uploaded" in line for line in c.log))
+
+    def test_upload_of_a_file_not_in_the_list_adds_it(self):
+        c = self.c
+        name = "my-finetune-Q4_K_M.gguf"
+        self.assertTrue(c.upload_model('"' + self.local_gguf(name, 777) + '"'))  # a pasted path keeps its quotes
+        self.assertIn(name, [m.file for m in c.all_models()])
+        wait(lambda: c.copy["pct"] >= 100 and not any(d.status in ("new", "checking") for d in c.devices), 30)
+        for label in ("Ubuntu desktop", "MacBook Air"):
+            self.assertEqual(c.cluster.device(self.by(label).host)["models"][name], 777)
+        model = next(m for m in c.snapshot()["models"] if m["file"] == name)
+        self.assertEqual(model["summary"], "On all 2 devices")
+
+    def test_upload_refuses_bad_choices(self):
+        c = self.c
+        llama1b = "Llama-3.2-1B-Instruct-Q4_K_M.gguf"
+        for args, want in [(("",), "No file chosen"),
+                           ((self.local_gguf("notes.txt"),), "isn't one"),
+                           ((self.local_gguf("other.gguf"), llama1b), "same file name"),
+                           ((str(Path(self.local_gguf("x.gguf")).with_name("gone.gguf")),), "Can't find")]:
+            with self.subTest(args=args):
+                self.assertFalse(c.upload_model(*args))
+                self.assertIn(want, c.model_msg["text"])
+        self.assertIsNone(c.copy)
+        c.set_selected(self.by("Ubuntu desktop").id, False)
+        c.set_selected(self.by("MacBook Air").id, False)
+        self.assertFalse(c.upload_model(self.local_gguf(llama1b), llama1b))
+        self.assertIn("Pick devices first", c.model_msg["text"])
+
+    def test_upload_button_shows_only_when_a_device_is_missing_the_model(self):
+        c = self.c
+        snap = {m["file"]: m for m in c.snapshot()["models"]}
+        self.assertFalse(snap["Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf"]["canUpload"])  # on both devices
+        self.assertTrue(snap["Llama-3.2-1B-Instruct-Q4_K_M.gguf"]["canUpload"])
+
+    def test_halda_needs_highs_on_rank0(self):
+        self.fix_devices_and_model()
+        c = self.c
+        c.set_split_mode("halda")
+        c.move(self.by("Ubuntu desktop").id, 1)  # MacBook (no HiGHS) becomes rank 0
+        self.assertIn("HiGHS", c.start_problems())
+        c.move(self.by("Ubuntu desktop").id, -1)
+        self.assertEqual(c.start_problems(), "")
+        c.set_split_mode("manual")
+        c.set_window(self.by("ThinkPad").id, 0)
+        self.assertIn("at least 1 layer", c.start_problems())
+
+    def test_ring_chat_benchmark_and_stop(self):
+        self.fix_devices_and_model()
+        c = self.c
+        for d, w in zip(c.ring_devices(), [12, 12, 6, 2]):
+            c.set_window(d.id, w)
+        snap = c.snapshot()
+        self.assertIn("--layer-window 12,12,6,2", snap["commands"][0])
+        self.assertIn("ssh termux@192.168.1.44 -p 8022", snap["commands"][3])
+        self.assertTrue(c.start_ring())
+        wait(lambda: c.ring["status"] in ("running", "failed"), 60)
+        self.assertEqual(c.ring["status"], "running", c.ring["error"])
+        self.assertEqual([m["window"] for m in c.ring["members"]], [12, 12, 6, 2])
+        self.assertTrue(any("chat server ready" in line for line in c.log))
+        # chat
+        self.assertFalse(c.send_chat("   "))
+        self.assertTrue(c.send_chat("hello " * 200))
+        self.assertFalse(c.run_benchmark("833"))  # not while a reply is coming
+        wait(lambda: not c.chat_busy, 30)
+        reply = c.snapshot()["chat"]["messages"][-1]
+        self.assertIn("first word after", reply["meta"])
+        self.assertIn("demo cluster", reply["text"])
+        # benchmark
+        self.assertTrue(c.run_benchmark("833"))
+        self.assertFalse(c.send_chat("hi"))  # chat pauses during a benchmark
+        wait(lambda: not c.bench["busy"], 120)
+        self.assertEqual(c.bench["msg"], "")
+        res = c.snapshot()["bench"]["result"]
+        self.assertTrue(res["same"])
+        self.assertGreater(c.bench["result"]["off_ms"], c.bench["result"]["on_ms"])
+        self.assertAlmostEqual(c.bench["result"]["tokens"], 833, delta=10)  # the demo counts words as tokens
+        self.assertEqual(len(res["charts"]), 2)
+        self.assertEqual(len(res["charts"][0]["rows"]), 4)
+        wait(lambda: c.ring["status"] == "running", 60)  # the chat server comes back
+        # last prompt benchmark
+        self.assertTrue(c.run_benchmark("last"))
+        wait(lambda: not c.bench["busy"], 120)
+        self.assertEqual(c.bench["result"]["tokens"], 200)
+        wait(lambda: c.ring["status"] == "running", 60)
+        # stop
+        c.stop_ring()
+        snap = c.snapshot()
+        self.assertEqual(snap["ringStatus"], "stopped")
+        self.assertFalse(snap["chat"]["canSend"])
+        self.assertTrue(snap["sidebar"]["canRestart"])
+        self.assertEqual(len(c.cluster.procs), 0)  # nothing left running on the devices
+
+    def test_halda_ring_reads_the_split_from_rank0(self):
+        self.fix_devices_and_model()
+        c = self.c
+        c.set_split_mode("halda")
+        c.start_ring()
+        wait(lambda: c.ring["status"] in ("running", "failed"), 60)
+        self.assertEqual(c.ring["status"], "running", c.ring["error"])
+        self.assertEqual(sum(c.ring["halda"]), 32)
+        self.assertEqual([r["label"] for r in c.snapshot()["measured"]], [d.label for d in c.ring_devices()])
+
+    def test_a_device_without_the_model_fails_the_ring_with_its_error(self):
+        c = self.c
+        for d in c.devices:
+            if d.status in ("unreachable", "noprima"):
+                c.check(d.id)
+        wait(lambda: not any(d.status in ("new", "checking") for d in c.devices))
+        # skip the app's own check, as if the file was deleted after the last device check
+        c.start_problems = lambda: ""
+        c.start_ring()
+        wait(lambda: c.ring["status"] in ("running", "failed"), 60)
+        self.assertEqual(c.ring["status"], "failed")
+        self.assertIn("error loading model", c.ring["error"])
+        self.assertEqual(len(c.cluster.procs), 0)  # the app stopped the ranks that did start
+
+    def test_benchmark_of_last_prompt_needs_one(self):
+        self.fix_devices_and_model()
+        c = self.c
+        c.start_ring()
+        wait(lambda: c.ring["status"] == "running", 60)
+        self.assertFalse(c.run_benchmark("last"))
+        self.assertIn("Send a chat prompt first", c.bench["msg"])
+
+
+class Settings(unittest.TestCase):
+    def test_settings_persist(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "state.json"
+            c = Controller(state_file=f)
+            c.add_device("10.1.1.1", "prima", 22, label="A")
+            c.set_option("chunk", 256)
+            c.set_option("chunk", "nonsense")  # ignored, not a crash
+            c.set_split_mode("halda")
+            c2 = Controller(state_file=f)
+            self.assertEqual([d.label for d in c2.devices], ["A"])
+            self.assertEqual((c2.chunk, c2.split_mode), (256, "halda"))
+
+
+if __name__ == "__main__":
+    unittest.main()
