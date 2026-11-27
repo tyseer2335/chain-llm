@@ -76,11 +76,19 @@ every old run.
 - **Rejected** (kept in `rejected_runs` with the reasons, never silently dropped): no
   `rank0.log`; no prefill or decode timing (crashed, killed, still running); model failed to
   load; no start time; a `prompt_id` that isn't in any prompt manifest; a log identical to
-  an earlier run's (duplicate upload).
+  an earlier run's (duplicate upload); a corrupt `meta.json` (not a JSON object; a model,
+  system or prompt_id that isn't text; a cluster that isn't a list of nodes; a fixed
+  `layer_window` that prima.cpp would refuse, such as `8 8 8` or `8,0,8`).
+- **Never fatal**: one bad run is rejected on its own and never stops the others loading,
+  and every accepted row fits its column, so the load can't roll back. The rules and the
+  tests for each edge case are listed in `prima_pipeline/runs.py`.
 - **Flagged** (loaded, with `runs.flags`): `fixed_layer_window` (no Halda, so no device
   measurements), `ad_hoc_prompt` (typed prompt, not from a set), `sampled_output`
   (temperature > 0, so outputs can't be compared), `device_dropped` (Halda gave a device
-  no layers), `legacy_meta` / `no_cluster_config` (runs from before `meta.json`).
+  no layers), `legacy_meta` / `no_cluster_config` (runs from before `meta.json`),
+  `cold_cache` (page cache emptied first, `COLD=1`), `bad_meta_value` (a descriptive value
+  in `meta.json`, like `chunk_size` or a node's limits, had the wrong type or didn't fit
+  its column, so it was stored as null).
 - **Outliers**: `run_outliers` lists runs whose prefill time per token or decode time
   per token is far from similar runs (same system, model, cluster, layer split and length
   bucket): more than 3 median absolute deviations and more than 10% of the median.
