@@ -385,6 +385,20 @@ class Settings(unittest.TestCase):
             self.assertEqual([d.label for d in c2.devices], ["A"])
             self.assertEqual((c2.chunk, c2.split_mode), (256, "halda"))
 
+    def test_settings_folder_on_each_platform(self):
+        from unittest import mock
+        from prima_control import ssh
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            with mock.patch.object(ssh.sys, "platform", "darwin"), mock.patch.object(ssh.Path, "home", return_value=home):
+                self.assertEqual(ssh.app_dir(), home / "Library" / "Application Support" / "prima-control")
+            with mock.patch.object(ssh.sys, "platform", "linux"), mock.patch.object(ssh.Path, "home", return_value=home), \
+                    mock.patch.dict(ssh.os.environ, {"XDG_CONFIG_HOME": ""}):
+                self.assertEqual(ssh.app_dir(), home / ".config" / "prima-control")
+            with mock.patch.object(ssh.sys, "platform", "win32"), mock.patch.dict(ssh.os.environ, {"APPDATA": str(home / "AppData")}):
+                self.assertEqual(ssh.app_dir(), home / "AppData" / "prima-control")
+            self.assertTrue((home / "Library" / "Application Support" / "prima-control").is_dir())
+
     def test_the_window_remembers_light_or_dark(self):
         from prima_control.api import Api
         with tempfile.TemporaryDirectory() as tmp:

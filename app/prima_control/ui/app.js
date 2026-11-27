@@ -67,7 +67,7 @@ function keepBottom(el, html) {
 }
 
 // ------------------------------------------------------------------ light and dark
-// "system" follows Windows (prefers-color-scheme); light or dark sets data-mode on <html>.
+// "system" follows the OS setting (prefers-color-scheme); light or dark sets data-mode on <html>.
 // The choice is kept in localStorage (read before first paint by the script in <head>) and,
 // in the desktop window, by the engine too, since the window's storage may not persist.
 const MODE_KEY = "prima-mode";

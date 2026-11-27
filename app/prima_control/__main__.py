@@ -1,4 +1,4 @@
-"""prima control: a desktop app for running prima.cpp on your own laptops over SSH.
+"""prima control: a desktop app (Windows, macOS, Linux) for running prima.cpp on your own laptops over SSH.
 
     python -m prima_control            the app
     python -m prima_control --demo     with a simulated cluster, to try it without devices
@@ -24,19 +24,7 @@ def main(argv=None):
     api = Api(controller)
 
     if args.browser:
-        serve(api, args.port)
-        url = f"http://127.0.0.1:{args.port}/"
-        print(f"prima control is running at {url} (Ctrl+C to quit)")
-        webbrowser.open(url)
-        try:
-            import threading
-            threading.Event().wait()
-        except KeyboardInterrupt:
-            pass
-        finally:
-            if controller.ring["status"] in ("running", "starting"):
-                controller.stop_ring()
-        return 0
+        return run_in_browser(controller, api, args.port)
 
     try:
         import webview
@@ -51,7 +39,30 @@ def main(argv=None):
         if controller.ring["status"] in ("running", "starting", "benchmark"):
             controller.stop_ring()
     window.events.closing += on_closing
-    webview.start()
+    try:
+        webview.start()  # WebView2 on Windows, WebKit on macOS, GTK or Qt on Linux
+    except Exception as e:  # e.g. a Linux machine with neither GTK nor Qt for the window
+        print(f"Couldn't open the app window ({e}).\nOpening it in your web browser instead; "
+              "on Linux, installing GTK (python3-gi) or Qt (pip install 'pywebview[qt]') gives you the window.",
+              file=sys.stderr)
+        return run_in_browser(controller, api, args.port)
+    return 0
+
+
+def run_in_browser(controller, api, port):
+    """The same UI in the default browser, served on 127.0.0.1 only."""
+    serve(api, port)
+    url = f"http://127.0.0.1:{port}/"
+    print(f"prima control is running at {url} (Ctrl+C to quit)")
+    webbrowser.open(url)
+    try:
+        import threading
+        threading.Event().wait()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if controller.ring["status"] in ("running", "starting", "benchmark"):
+            controller.stop_ring()
     return 0
 
 

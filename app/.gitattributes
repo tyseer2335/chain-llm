@@ -1,0 +1,2 @@
+# run.sh must keep Unix line endings to run on macOS and Linux, whatever the checkout
+*.sh text eol=lf

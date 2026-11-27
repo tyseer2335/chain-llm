@@ -8,6 +8,7 @@ same address is refused.
 
 import os
 import socket
+import sys
 import threading
 from pathlib import Path
 
@@ -19,8 +20,15 @@ class SSHError(Exception):
 
 
 def app_dir():
-    base = os.environ.get("APPDATA") or os.path.join(Path.home(), ".config")
-    path = Path(base) / "prima-control"
+    """Where the app keeps its settings: %APPDATA% on Windows, ~/Library/Application Support
+    on macOS, $XDG_CONFIG_HOME (or ~/.config) elsewhere."""
+    if sys.platform == "win32" and os.environ.get("APPDATA"):
+        base = Path(os.environ["APPDATA"])
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    path = base / "prima-control"
     path.mkdir(parents=True, exist_ok=True)
     return path
 

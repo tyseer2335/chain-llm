@@ -1,33 +1,33 @@
 # prima control
 
-A desktop app for running prima.cpp on your own laptops, instead of typing commands on each one. You add the laptops by IP address; the app connects to them over SSH, checks them, gets the model onto each, starts prima.cpp as a ring, and gives you a chat window and a pipelining benchmark.
+A desktop app (macOS, Windows and Linux) for running prima.cpp on your own laptops, instead of typing commands on each one. You add the laptops by IP address; the app connects to them over SSH, checks them, gets the model onto each, starts prima.cpp as a ring, and gives you a chat window and a pipelining benchmark.
 
 prima.cpp itself is unchanged: the app runs the same `llama-cli` / `llama-server` commands that `infra/node/start-ring.sh` builds, and the "Show commands" panel shows them.
 
-It has a light and a dark mode (System follows Windows; the switch is at the bottom of the sidebar and the choice is remembered). Screenshots of each screen, taken in demo mode, are in [docs/screenshots](docs/screenshots/). The fonts (Host Grotesk, Atkinson Hyperlegible Mono, both under the SIL Open Font License) ship in `prima_control/ui/fonts/`, so the app needs no internet connection.
+It has a light and a dark mode (System follows your computer's setting; the switch is at the bottom of the sidebar and the choice is remembered). Screenshots of each screen, taken in demo mode, are in [docs/screenshots](docs/screenshots/). The fonts (Host Grotesk, Atkinson Hyperlegible Mono, both under the SIL Open Font License) ship in `prima_control/ui/fonts/`, so the app needs no internet connection.
 
 ## Start it
 
-On Windows, double-click `app\run.bat` (or run it from a terminal). The first start sets up a Python environment in `app\.venv`; after that it opens straight away.
+The first start sets up a Python environment in `app/.venv` (Python 3.12 or newer) and installs what the app needs; after that it opens straight away.
+
+**macOS or Linux**, from a terminal:
 
 ```
-run.bat            the app
-run.bat --demo     simulated laptops, to try every screen without devices
+app/run.sh            the app
+app/run.sh --demo     simulated laptops, to try every screen without devices
 ```
 
-On macOS or Linux:
+On macOS the window uses the system's WebKit (macOS 13 or newer). On Linux it needs GTK (`sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-webkit2-4.1`, then recreate `.venv` with `--system-site-packages`) or Qt (`app/.venv/bin/pip install "pywebview[qt]"`); without either, the app opens in your browser instead.
 
-```
-cd app
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/python -m prima_control          # or --demo
-```
+**Windows**: double-click `app\run.bat`, or run `run.bat --demo` from a terminal. The window uses Edge WebView2, which Windows 10 and 11 have.
+
+Settings (devices, last choices, the colour mode) are kept in `~/Library/Application Support/prima-control` on macOS, `~/.config/prima-control` on Linux and `%APPDATA%\prima-control` on Windows.
 
 `--browser` opens the same UI in your web browser instead of a window (at http://127.0.0.1:8765, reachable from this computer only).
 
 ## What each laptop needs (once)
 
-The computer running the app can be anything, Windows included. The laptops in the ring need:
+The computer running the app can be a Mac, a Linux machine or a Windows PC, and a Mac or Linux machine can also be one of the laptops in the ring. The laptops in the ring need:
 
 - **macOS, Linux, or Android with Termux.** prima.cpp has no Windows build, so a Windows laptop can control the ring but not be in it.
 - **SSH on, with your key.** macOS: System Settings > General > Sharing > Remote Login. Linux: `sudo apt install openssh-server`. Termux: `pkg install openssh && sshd` (port 8022). Then copy your public key into `~/.ssh/authorized_keys` on the device (`ssh-copy-id user@ip` from a Mac or Linux machine). The app uses your keys from ssh-agent or your `.ssh` folder and never stores passwords.
