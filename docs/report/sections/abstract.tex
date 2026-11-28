@@ -6,6 +6,5 @@ Overlapping chunks naively silently corrupts the output, because llama.cpp keeps
 Our protocol fixes this with a per-chunk table on every device, tags every message with its chunk and round, and sends in \emph{round order}, so rings that need several passes per chunk can be pipelined and each device reads its weights once per prompt instead of once per chunk.
 On a simulated four-device home cluster running Llama-3.1-8B with too little memory to hold the model, prompt time fell from 400\,s to 130\,s (3.07$\times$), and each worker read 1\,GB from disk instead of 5--8\,GB.
 When the model fits in memory, prompt time fell 1.41--1.46$\times$ on a prompt of only two chunks. Output was identical in every cluster run.
-\todo{prod \code{hetero-4} result across prompt lengths.}
 We also built the infrastructure that makes these measurements repeatable: resource-limited containers that mimic home devices, Terraform-managed clusters, CI that runs a real ring, ring-wide stage timing, and a tested pipeline from run logs to a results database.
 \end{abstract}

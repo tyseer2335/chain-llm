@@ -20,7 +20,7 @@
 
 % Placeholders for numbers and text we don't have yet. Set \draftfalse to check
 % that none are left: every \todo then stops the build.
-\newif\ifdraft\drafttrue
+\newif\ifdraft\draftfalse
 \ifdraft
   \newcommand{\todo}[1]{{\color{red!75!black}\textbf{[TODO:} #1\textbf{]}}}
 \else
@@ -29,7 +29,7 @@
 \newcommand{\code}[1]{\texttt{#1}}
 
 \title{prima-batched: Pipelined Prompt Processing for\\LLM Inference on Home Device Rings}
-\author{\todo{team member names} \\ University of Toronto, CSC490 (Fall 2026)}
+\author{Prithvi Seran \and Vraj Shah \and Tyseer Toufiq \and Joshua Crisologo \\ University of Toronto, CSC490 (Fall 2026)}
 \date{}
 
 \begin{document}

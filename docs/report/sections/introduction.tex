@@ -5,7 +5,7 @@ Running a language model at home keeps data private, works offline and costs not
 exo~\citep{exo2025}, distributed-llama~\citep{tadych2025distributedllama} and prima.cpp~\citep{li2026primacpp} instead pool several home devices.
 prima.cpp goes furthest: it splits layers across a \emph{ring} of heterogeneous devices, streams weights from disk with \code{mmap} when they do not fit in memory, and runs a 70B model at 674\,ms per token on four consumer devices.
 
-Per-token speed is half the experience. Before the first token, the whole prompt must be processed, and assistant prompts are long.
+\paragraph{Problem statement.} Per-token speed is half the experience. Before the first token, the whole prompt must be processed, and assistant prompts are long.
 On our simulated four-device cluster, an 833-token prompt took 200--214\,s before generation began; each token after that took under half a second.
 The cause is that prima.cpp sends a prompt chunk around the ring only after the previous chunk returns, so one device works while the rest wait (\cref{fig:timeline}).
 This is deliberate. When a model does not fit in memory, each device runs several \emph{layer windows} per chunk, and naive overlap would make devices load several windows at once and thrash the disk. Yet this is where the sequential order hurts most: a device that cannot hold all its windows re-reads them from disk for every chunk.
@@ -19,7 +19,6 @@ We present \emph{prima-batched}, which pipelines the prompt through the ring. Ou
   \item \textbf{Infrastructure} for repeatable measurement on simulated home hardware, including ring-wide stage timing: about 12,600 of the 14,400 lines we wrote (\cref{sec:infra}).
 \end{itemize}
 On Llama-3.1-8B with too little memory to hold the model, pipelining cut prompt time from 400\,s to 130\,s (3.07$\times$), and each worker read 1\,GB from disk instead of 5--8\,GB (\cref{sec:lowmem}). When the model fits, it cut prompt time 1.41--1.46$\times$ with only two chunks (\cref{sec:results}). Output was identical in every cluster run.
-\todo{prod \code{hetero-4} headline.}
 
 \begin{figure}[t]
 \centering
