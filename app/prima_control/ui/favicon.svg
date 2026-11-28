@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28">
+  <style>
+    .r { fill: none; stroke: oklch(52% 0.14 250); stroke-width: 2; } .n { fill: oklch(52% 0.14 250); } .l { fill: oklch(54% 0.14 70); }
+    @media (prefers-color-scheme: dark) { .r { stroke: oklch(77% 0.12 245); } .n { fill: oklch(77% 0.12 245); } .l { fill: oklch(82% 0.15 80); } }
+  </style>
+  <circle class="r" cx="14" cy="14" r="9"/><circle class="l" cx="14" cy="5" r="3"/><circle class="n" cx="23" cy="14" r="3"/><circle class="n" cx="14" cy="23" r="3"/><circle class="n" cx="5" cy="14" r="3"/>
+</svg>

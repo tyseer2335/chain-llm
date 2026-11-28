@@ -1,0 +1,5 @@
+.venv/
+# the launcher; the top-level .gitignore ignores *.bat
+!run.bat
+# Hallmark (the design skill) keeps its working screenshots and log here
+.hallmark/

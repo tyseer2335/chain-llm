@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>prima control</title>
+<meta name="description" content="Run prima.cpp across your own laptops over SSH: check each device, get the model onto every one, start the ring, then chat and benchmark.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<script>try { var m = localStorage.getItem("prima-mode"); if (m === "light" || m === "dark") document.documentElement.setAttribute("data-mode", m); } catch (e) {}</script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <nav class="side" aria-label="Steps">
+    <div class="brand">
+      <svg class="mark" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="9"/><circle class="node lead" cx="14" cy="5" r="3"/><circle class="node" cx="23" cy="14" r="3"/><circle class="node" cx="14" cy="23" r="3"/><circle class="node" cx="5" cy="14" r="3"/></svg>
+      <div class="brand-text"><span class="brand-name"><b>prima control</b><span id="demo-badge" class="demo-badge hidden">Demo</span></span><small>Home cluster over SSH</small></div>
+    </div>
+    <ol class="steps">
+      <li><button type="button" data-go="devices"><span class="dot">1</span>Devices</button></li>
+      <li><button type="button" data-go="setup"><span class="dot">2</span>Model and ring</button></li>
+      <li><button type="button" data-go="starting"><span class="dot">3</span>Start the ring</button></li>
+      <li><button type="button" data-go="run"><span class="dot">4</span>Chat and benchmark</button></li>
+    </ol>
+    <div id="ringcard" class="ringcard hidden">
+      <b id="rc-title"></b><span id="rc-line1" class="parts"></span><span id="rc-line2" class="parts"></span>
+      <div class="ringcard-actions">
+        <button type="button" class="btn small" id="rc-stop" data-act="stop_ring">Stop the ring</button>
+        <button type="button" class="btn small" id="rc-restart" data-act="start_ring">Start it again</button>
+      </div>
+    </div>
+    <div class="mode" role="group" aria-labelledby="mode-label">
+      <span class="mode-label" id="mode-label">Appearance</span>
+      <div class="seg seg-mode">
+        <button type="button" data-choice="system" aria-pressed="true">System</button>
+        <button type="button" data-choice="light" aria-pressed="false">Light</button>
+        <button type="button" data-choice="dark" aria-pressed="false">Dark</button>
+      </div>
+    </div>
+  </nav>
+
+  <main>
+    <!-- 1. DEVICES -->
+    <section class="screen on" id="screen-devices" aria-labelledby="h-devices">
+      <header class="top">
+        <div class="top-text">
+          <h1 id="h-devices">Devices</h1>
+          <p class="sub">Add each laptop by its IP address. The app connects over SSH, checks that prima.cpp is installed, and later starts it there.</p>
+        </div>
+        <button type="button" class="btn" id="check-all" data-act="check_all">Check all again</button>
+      </header>
+
+      <form class="panel" id="add-form" aria-labelledby="h-add">
+        <h2 id="h-add">Add a device</h2>
+        <div class="grid-form">
+          <label class="field">IP address or host name<input type="text" class="measured" name="host" placeholder="192.168.1.50" autocomplete="off" required></label>
+          <label class="field">SSH user<input type="text" class="measured" name="user" placeholder="prima" autocomplete="username" required></label>
+          <label class="field">SSH port<input type="text" class="measured" name="port" value="22" inputmode="numeric" autocomplete="off"></label>
+          <label class="field">Name (optional)<input type="text" name="label" placeholder="Living room laptop" autocomplete="off"></label>
+          <label class="field">prima.cpp folder<input type="text" class="measured" name="prima_dir" value="~/prima.cpp" autocomplete="off"></label>
+          <label class="field">Models folder<input type="text" class="measured" name="models_dir" value="~/models" autocomplete="off"></label>
+          <button type="submit" class="btn">Connect</button>
+        </div>
+        <p class="hint">Uses your SSH keys (ssh-agent, or the keys in your .ssh folder). The app never asks for or stores passwords. Android phones run sshd in Termux, usually on port 8022; on a Mac, turn on Remote Login.</p>
+        <span id="add-msg" class="msg" role="status"></span>
+      </form>
+
+      <section class="table" aria-label="Your devices">
+        <div class="inner">
+          <div class="trow head"><span>Use</span><span>Device</span><span>OS</span><span>CPU and memory</span><span>prima.cpp</span><span>Models</span><span>Status</span><span><span class="visually-hidden">Remove</span></span></div>
+          <div id="device-rows"></div>
+        </div>
+      </section>
+
+      <div class="footer-bar">
+        <div class="footer-text"><div class="big" id="sel-line"></div><div class="small" id="free-line"></div></div>
+        <button type="button" class="btn primary" id="next-setup" data-go="setup">Next: model and ring</button>
+      </div>
+    </section>
+
+    <!-- 2. MODEL AND RING -->
+    <section class="screen" id="screen-setup" aria-labelledby="h-setup">
+      <header class="top">
+        <div class="top-text">
+          <h1 id="h-setup">Model and ring</h1>
+          <p class="sub">Every device needs its own copy of the model file. Then set the ring order, the layer split and pipelining.</p>
+        </div>
+      </header>
+      <div class="row">
+        <div class="col">
+          <h2 class="col-head">Model</h2>
+          <div id="model-list" class="model-list"></div>
+          <form class="panel add-model" id="model-form">
+            <label class="field field-strong">Add a model
+              <span class="inline-pair"><input type="text" class="measured" name="spec" placeholder="owner/repo:file.gguf, a Hugging Face link, or a preset" autocomplete="off"><button type="submit" class="btn">Add</button></span>
+            </label>
+            <p class="hint">Presets: llama3.1-8b, llama3.2-3b, llama3.2-1b, qwen2.5-3b, qwen2.5-1.5b, qwen2.5-0.5b. Each device downloads the file itself, into its models folder.</p>
+            <div class="upload-row"><button type="button" class="btn small" data-upload="">Upload a .gguf from this computer</button>
+              <span class="hint">Copies a file you already have to every device in the ring that’s missing it.</span></div>
+            <span id="model-msg" class="msg" role="status"></span>
+          </form>
+        </div>
+        <div class="col wide">
+          <section class="panel" aria-labelledby="h-ring">
+            <div class="panel-head">
+              <h2 id="h-ring">Ring order</h2><span class="hint">Rank 0 takes the prompt and runs the chat server. The last device hands back to rank 0.</span>
+            </div>
+            <div class="ring-diagram" id="ring-diagram"></div>
+            <ol class="ringlist" id="ring-list"></ol>
+            <span class="hint" id="ports-line"></span>
+          </section>
+          <section class="panel" aria-labelledby="h-split">
+            <div class="panel-head center">
+              <h2 id="h-split">Layer split</h2>
+              <div class="seg" role="group" aria-label="Who splits the layers">
+                <button type="button" id="split-halda" data-act="set_split_mode" data-arg="halda">Halda (automatic)</button>
+                <button type="button" id="split-manual" data-act="set_split_mode" data-arg="manual">By hand</button>
+              </div>
+            </div>
+            <div id="split-manual-box" class="split-box">
+              <div class="bar" id="split-bar" role="img"></div>
+              <div class="windows" id="split-inputs"></div>
+            </div>
+            <p class="msg" id="split-line" role="status"></p>
+          </section>
+          <section class="panel" aria-labelledby="h-pipe">
+            <div class="panel-head center">
+              <div class="stack"><h2 id="h-pipe">Pipelining</h2><span class="hint">Splits the prompt into chunks so the devices work at the same time. The answer stays the same. Set when the ring starts.</span></div>
+              <label class="switch"><b id="pipe-label"></b><input type="checkbox" role="switch" id="opt-pipelining" aria-label="Pipelining"></label>
+            </div>
+            <div class="grid-form">
+              <label class="field">Chunk size in tokens (-ub, the same on every device)
+                <select id="opt-chunk"><option>64</option><option>128</option><option>256</option><option>512</option><option>1024</option><option>2048</option></select></label>
+              <label class="field">Messages in the ring at once (PRIMA_PIPELINE_DEPTH)
+                <select id="opt-depth"><option>2</option><option>4</option><option>8</option><option>16</option></select></label>
+              <label class="field">Context size (-c)
+                <select id="opt-ctx"><option>2048</option><option>4096</option><option>8192</option><option>16384</option><option>32768</option></select></label>
+            </div>
+            <label class="field">Extra prima.cpp flags for every device (advanced)<input type="text" class="measured" id="opt-extra" placeholder="e.g. --data-port 9100 --signal-port 10100" autocomplete="off"></label>
+          </section>
+          <section class="panel" aria-labelledby="h-cmd">
+            <div class="panel-head center">
+              <h2 id="h-cmd">What runs on each device</h2>
+              <button type="button" class="btn small" id="toggle-commands" aria-expanded="false">Show commands</button>
+            </div>
+            <div id="commands" class="commands hidden"></div>
+          </section>
+        </div>
+      </div>
+      <div class="footer-bar">
+        <div class="footer-text"><div class="big parts" id="setup-summary"></div><div class="small" id="setup-problem"></div></div>
+        <div class="footer-actions">
+          <button type="button" class="btn" data-go="devices">Back</button>
+          <button type="button" class="btn primary" id="start-btn" data-act="start_ring" data-then="starting">Start the ring</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. START THE RING -->
+    <section class="screen" id="screen-starting" aria-labelledby="h-start">
+      <header class="top">
+        <div class="top-text"><h1 id="h-start"></h1><p class="sub" id="start-line" role="status"></p></div>
+        <button type="button" class="btn" id="cancel-btn" data-act="stop_ring">Cancel</button>
+      </header>
+      <div id="start-idle" class="panel start-idle">
+        <span id="start-idle-line"></span>
+        <div><button type="button" class="btn primary" id="start-btn-2" data-act="start_ring">Start the ring</button></div>
+      </div>
+      <div class="row" id="start-active">
+        <section class="panel col wide" aria-labelledby="h-each">
+          <h2 id="h-each">On each device</h2>
+          <div class="ring-diagram large" id="start-ring"></div>
+          <div id="members" class="members"></div>
+        </section>
+        <section class="panel log-panel col" aria-labelledby="h-log">
+          <h2 id="h-log">Log</h2>
+          <div class="logbox" id="logbox"></div>
+        </section>
+      </div>
+      <section class="panel hidden" id="measured" aria-labelledby="h-meas">
+        <div class="panel-head">
+          <h2 id="h-meas">Halda’s measurements and split</h2><span class="hint">Read from rank 0’s log</span>
+        </div>
+        <div class="scroll-x"><div class="mtable-wrap">
+          <div class="mtable head"><span>Device</span><span>CPU speed (GFLOPS, Q4K)</span><span>Memory free (GiB)</span><span>Disk read (GB/s)</span><span>Layers given</span></div>
+          <div id="measured-rows"></div>
+        </div></div>
+      </section>
+      <div class="footer-bar">
+        <span class="small" id="open-line"></span>
+        <div class="footer-actions">
+          <button type="button" class="btn" data-go="setup">Back</button>
+          <button type="button" class="btn primary" id="open-chat" data-go="run">Open chat</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. CHAT AND BENCHMARK -->
+    <section class="screen" id="screen-run" aria-labelledby="h-chat">
+      <div class="banner hidden" id="not-running">
+        <span id="not-running-text">The ring isn’t running, so prompts can’t be sent.</span>
+        <button type="button" class="btn" id="not-running-btn" data-go="setup">Set up the ring</button>
+      </div>
+      <div class="row">
+        <section class="col" aria-labelledby="h-chat">
+          <div class="col-title"><h1 id="h-chat">Chat</h1><button type="button" class="btn small" id="clear-chat" data-act="clear_chat">Clear</button></div>
+          <div class="panel chatlog" id="chatlog" aria-live="polite"></div>
+          <form class="panel" id="chat-form">
+            <label class="field field-strong">Prompt<textarea name="prompt" placeholder="Ask something, or paste a long document" rows="3"></textarea></label>
+            <div class="form-foot">
+              <span class="hint" id="chat-line"></span>
+              <span class="form-actions"><button type="button" class="btn hidden" id="stop-chat" data-act="stop_chat">Stop</button><button type="submit" class="btn primary" id="send-btn">Send</button></span>
+            </div>
+            <span id="chat-msg" class="msg bad" role="status"></span>
+          </form>
+        </section>
+        <section class="col wide" aria-labelledby="h-bench">
+          <div class="col-title"><h1 id="h-bench">Benchmark</h1></div>
+          <form class="panel" id="bench-form">
+            <b>Compare pipelining off and on</b>
+            <p class="hint">Pipelining is set when prima.cpp starts, so this restarts the ring for each run, using llama-cli with stage timing on (PRIMA_STAGE_TIMING=1). The chat pauses until it finishes, then the chat server starts again.</p>
+            <label class="field">Prompt
+              <select name="prompt"><option value="833">Synthetic prompt, 833 tokens</option><option value="2048">Synthetic prompt, 2,048 tokens</option><option value="4096">Synthetic prompt, 4,096 tokens</option><option value="last">My last chat prompt</option></select></label>
+            <div class="form-end"><button type="submit" class="btn" id="bench-btn">Run benchmark</button></div>
+            <span id="bench-msg" class="msg bad" role="status"></span>
+            <div id="bench-busy" class="bench-busy hidden">
+              <b id="bench-line"></b>
+              <div class="progress"><div id="bench-pct"></div></div>
+            </div>
+          </form>
+          <div class="panel" id="bench-result">
+            <p id="bench-empty" class="hint">No benchmark yet. On our 4-device test cluster, an 833-token prompt took 207 s with pipelining off and 147 s with it on (1.41× faster).</p>
+            <div id="bench-has" class="bench-has hidden">
+              <div class="reading-row"><b>Time to first word</b><span class="reading" id="bench-headline"></span></div>
+              <div class="cmp"><span>Pipelining off</span><div class="track"><div class="fill off"></div></div><span class="measured" id="bench-off"></span></div>
+              <div class="cmp"><span>Pipelining on</span><div class="track"><div class="fill on" id="bench-on-bar"></div></div><span class="measured" id="bench-on"></span></div>
+              <div><span class="chip" id="bench-same"></span></div>
+              <span class="hint" id="bench-note"></span>
+              <div id="bench-charts" class="bench-charts"></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
