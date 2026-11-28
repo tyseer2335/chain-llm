@@ -4,14 +4,14 @@
 
 **Faster first responses for large language models running on a ring of everyday devices.**
 
-[prima.cpp](https://github.com/Lizonghang/prima.cpp) runs 30–70B language models on a home cluster of laptops, desktops and phones by splitting the model's layers across them. It generates each token quickly once it starts, but the wait before the **first** token (time to first token, TTFT) is long, because the prompt goes around the ring one chunk at a time while every other device waits. **prima-batched** lets the devices work on different chunks of the same prompt at once, with the output unchanged.
+[prima.cpp](https://github.com/Lizonghang/prima.cpp) runs 30-70B language models on a home cluster of laptops, desktops and phones by splitting the model's layers across them. It generates each token quickly once it starts, but the wait before the **first** token (time to first token, TTFT) is long, because the prompt goes around the ring one chunk at a time while every other device waits. **prima-batched** lets the devices work on different chunks of the same prompt at once, with the output unchanged.
 
 This is our CSC490 (Fall 2026) project at the University of Toronto.
 
 | | Without pipelining | With prima-batched | |
 |---|---|---|---|
-| **Model too big for memory** (prod `lowmem`, Llama-3.1-8B, 1024-token prompt) | 400 s | 130 s | **3.07× faster**, each device reads its layers from disk once instead of 5–8 times |
-| **Model fits in memory** (dev `hetero-4`, Llama-3.1-8B, 833-token prompt) | 207–210 s | 144–147 s | **1.41–1.46× faster** with only two chunks |
+| **Model too big for memory** (prod `lowmem`, Llama-3.1-8B, 1024-token prompt) | 400 s | 130 s | **3.07× faster**, each device reads its layers from disk once instead of 5-8 times |
+| **Model fits in memory** (dev `hetero-4`, Llama-3.1-8B, 833-token prompt) | 207-210 s | 144-147 s | **1.41-1.46× faster** with only two chunks |
 | **Output** | | | Identical in every cluster run |
 
 <p align="center">
@@ -56,7 +56,7 @@ Dev C            [c1]           [c2]  Dev C            [c1] [c2] [c3]
 
 Each chunk still sees every chunk before it (through each device's KV cache), so the output does not change. Three things make that work:
 
-- **Round order.** When a model is too big for memory, each device runs a small *window* of layers per pass, and the ring makes several passes. We send every chunk through pass 1 before any enters pass 2. Each device then needs one window in memory at a time, and reads each window from disk once per prompt instead of once per chunk. That is where the 3.07× comes from.
+- **Round order.** When a model is too big for memory, each device runs a small *window* of layers per pass, and the ring makes several passes. We send every chunk through pass 1 before any enters pass 2. Each device then needs one window in memory at a time, and reads each window from disk once per prompt instead of once per chunk, which is where the 3.07× comes from.
 - **Per-chunk state.** Overlapping chunks naively makes llama.cpp's KV cache silently produce garbage, with no error. Every device keeps a table of chunks and restores each chunk's place in the cache before working on it.
 - **Tagged messages.** Every message between devices says which chunk and pass it is. Workers just follow the tags; only rank 0 decides what to send next.
 
@@ -64,17 +64,15 @@ The full design is in [docs/pipelining-design.md](docs/pipelining-design.md), an
 
 ## Results
 
-The headline numbers are in the table at the top. In more detail:
-
-- **Low memory (production, `lowmem` profile).** Four devices with 0.75–1.5 GB each run Llama-3.1-8B (4.9 GB), so they must stream weights from disk. Without pipelining every worker re-read its layers for each of the 8 chunks (5–8 GB per device); with round order each read them once (about 1 GB), and prompt time fell from 400 s to 130 s, three runs each way. The slowest device was busy 121 of the 130 s, so the ring ran at its bottleneck.
+- **Low memory (production, `lowmem` profile).** Four devices with 0.75-1.5 GB each run Llama-3.1-8B (4.9 GB), so they must stream weights from disk. Without pipelining every worker re-read its layers for each of the 8 chunks (5-8 GB per device); with round order each read them once (about 1 GB), and prompt time fell from 400 s to 130 s, three runs each way. The slowest device was busy 121 of the 130 s, so the ring ran at its bottleneck.
 - **Fits in memory (development, `hetero-4` profile, the same profile as production).** 1.41× on a one-pass split and 1.46× on a two-pass split, two runs each. Each device's compute time did not change; the gain is entirely less waiting.
-- **Correctness.** On five laptop rings covering the protocol's edge cases, pipelined output matched the original in 82 of 83 runs. The unmodified system itself differs in about 2 of 60 runs at temperature 0, so the two rates are statistically the same.
+- **Correctness.** On five laptop rings covering the protocol's edge cases, pipelined output matched the original in 82 of 83 runs. The unmodified system itself differs in about 2 of 60 runs at temperature 0, so the two rates are statistically indistinguishable.
 
 Production benchmarks on `hetero-4` (prompt lengths, chunk-size sweep) are in progress. Everything is written up in the [final report](docs/report/); build the PDF with `cd docs/report && tectonic main.tex`.
 
 ## Try it
 
-Three ways in, from quickest to most real. None needs AWS.
+There are three ways to try it, from quickest to closest to real use, and none needs AWS.
 
 ### 1. The desktop app, simulated devices (2 minutes)
 
@@ -116,7 +114,7 @@ Run the desktop app without `--demo` and add each laptop by IP address. Each lap
 
 ## The desktop app (prima control)
 
-A desktop app for macOS, Windows and Linux that runs prima.cpp across your own laptops, so you don't type the ring commands on each one. You run it on **one** computer; the other laptops just need SSH and prima.cpp.
+prima control is a desktop app for macOS, Windows and Linux that runs prima.cpp across your own laptops, so you don't type the ring commands on each one. You run it on **one** computer; the other laptops just need SSH and prima.cpp.
 
 ```mermaid
 flowchart LR
@@ -196,8 +194,6 @@ a2/ a3/ a4/ a5/                 # course assignment submissions
 ```
 
 ## Architecture
-
-Three pictures: where everything lives, what's inside one environment, and what happens when you run a prompt.
 
 ### The big picture
 
@@ -332,8 +328,8 @@ Each run stores its log in the environment's results bucket and its numbers in P
 | Result | How |
 |---|---|
 | **3.07× on low memory** (prod, `lowmem`) | Bring prod up with `PROFILE=lowmem`, load `llama3.1-8b`, then run the same prompt off and on:<br/>`./penv bench ENV=prod PROMPT_SET=synthetic/v1 LENGTHS=1024 REPEAT=1 N_PREDICT=8 LAYER_WINDOW=2,2,2,2 UBATCH=128 COLD=1 STAGE_TIMING=1 PIPELINE_PROMPT=0` (then `PIPELINE_PROMPT=1`) |
-| **1.41–1.46× in memory** (`hetero-4`) | Llama-3.1-8B with `LAYER_WINDOW=12,12,6,2` (one pass) or `6,6,3,1` (two passes), `PIPELINE_PROMPT=0` then `1`, on `./penv run` or `./penv bench`. The original runs used an 833-token prompt in two chunks of up to 512 |
-| **Disk reads vs. memory** (laptop) | `PIPE=0 RAM=280m infra/local/lowmem-test.sh`, then `PIPE=1`; vary `RAM=` (220m–1g). Settings are at the top of the script |
+| **1.41-1.46× in memory** (`hetero-4`) | Llama-3.1-8B with `LAYER_WINDOW=12,12,6,2` (one pass) or `6,6,3,1` (two passes), `PIPELINE_PROMPT=0` then `1`, on `./penv run` or `./penv bench`. The original runs used an 833-token prompt in two chunks of up to 512 |
+| **Disk reads vs. memory** (laptop) | `PIPE=0 RAM=280m infra/local/lowmem-test.sh`, then `PIPE=1`; vary `RAM=` (220m-1g). Settings are at the top of the script |
 | **Per-device timing** for any run | add `STAGE_TIMING=1`, then `cd pipeline && python3 -m prima_pipeline stages <rank0.log>` (see [pipeline/README.md](pipeline/README.md)) |
 | **Pipeline profiling** | `cd pipeline && python3 profiling/profile_pipeline.py --label after` (see [pipeline/profiling/README.md](pipeline/profiling/README.md)) |
 
@@ -422,7 +418,7 @@ To remove someone's access, delete their ID from `PRIMA_TEAM_ACCOUNTS` and re-ru
 
 ## Our environments: dev and prod
 
-Everything runs on **AWS**, created by Terraform. **Each teammate uses their own AWS account** (each new account comes with $100 of credits). Prod lives in one agreed account. Setup steps are in [Team member setup](#team-member-setup), and `./penv doctor` checks yours.
+Everything runs on AWS, created by Terraform. Each teammate uses their own AWS account (each new account comes with $100 of credits). Prod lives in one agreed account. Setup steps are in [Team member setup](#team-member-setup), and `./penv doctor` checks yours.
 
 | | **prod** | **dev-\<your-name\>** |
 |---|---|---|
@@ -488,7 +484,7 @@ branch ─► local check ─► your dev env ─► PR + CI ─► merge ─►
 |---|---|
 | Pipelining engine: round order, per-chunk state, tagged messages, any number of rounds | ✅ Merged; off by default, on with `PIPELINE_PROMPT=1` |
 | Low-memory rings | ✅ Measured on prod: 3.07× faster, each device reads its layers once |
-| Rings that fit in memory | ✅ 1.41–1.46× on dev. ⏳ Prod benchmarks on `hetero-4` (prompt lengths, chunk-size sweep) in progress |
+| Rings that fit in memory | ✅ 1.41-1.46× on dev. ⏳ Prod benchmarks on `hetero-4` (prompt lengths, chunk-size sweep) in progress |
 | Infrastructure: node image, Terraform dev and prod, `./penv`, backups and restore | ✅ Built, applied and in use |
 | CI: image + ring check, infra tests, pipeline tests + coverage, manual prod deploy | ✅ |
 | Data pipeline and results database | ✅ 100% test coverage |
