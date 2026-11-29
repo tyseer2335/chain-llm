@@ -4,7 +4,7 @@
 
 **Faster first responses for large language models running on a ring of everyday devices, and a desktop app to run them.**
 
-This is our CSC490 (Fall 2026) project at the University of Toronto. We build on [prima.cpp](https://github.com/Lizonghang/prima.cpp), which runs 30-70B language models across a home cluster of laptops, desktops and phones over Wi-Fi by splitting the model's layers across them. We had two goals:
+We build on [prima.cpp](https://github.com/Lizonghang/prima.cpp), which runs 30-70B language models across a home cluster of laptops, desktops and phones over Wi-Fi by splitting the model's layers across them. We had two goals:
 
 1. **Cut the wait for the first token.** prima.cpp is fast at generating each token once it gets going, but the wait before the **first** token (time to first token, TTFT) can be long, and it grows with prompt length, because the prompt goes around the ring one chunk at a time while every other device waits. prima-batched lets the devices work on different chunks of the same prompt at once, with the output unchanged.
 2. **Put a UI on a command-line tool.** prima.cpp only has a command line: you start it by hand on every device, each with its own rank, addresses and flags. Our desktop app, prima control, does that for you over SSH from one computer, and adds a chat window and a benchmark.
