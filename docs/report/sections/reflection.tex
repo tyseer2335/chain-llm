@@ -1,11 +1,38 @@
 \section{Team reflection}
 \label{sec:reflection}
 
-\todo{one page, written by the team. Suggested points, keep or drop:}
-\begin{itemize}
-  \item \todo{What we planned against what we did: the two-track split (engine vs.\ measurement), and why validation steps came before the C++ work.}
-  \item \todo{What surprised us: the unmodified system's non-repeatable output, and how it changed our correctness test from ``same hash'' to ``same mismatch rate''.}
-  \item \todo{What didn't work: timing on one laptop, the first send-ahead attempt without per-chunk state (silent garbage), Halda putting every layer on one device.}
-  \item \todo{Connection to course material: infrastructure as code and separate dev/prod environments, CI with a real ring test, the data pipeline from raw logs to curated views, disaster recovery for the production database, and benchmarking against a strong baseline with ablations.}
-  \item \todo{What we would do differently, and who did what.}
-\end{itemize}
+\paragraph{What we planned and what we did.}
+We split the work into two tracks: the engine (making devices work on different chunks at once) and measurement (a cluster, a correctness test and a results database), with the measurement able to start against the unmodified system on day one.
+We put validation before C++: ring-wide stage timing came first, so we could see where time went, and a rank-0-only prototype showed a 1.44$\times$ gain on a real ring before we wrote the protocol.
+Each engine step then had to reproduce the unmodified output before the next began, which is why a bug always surfaced at the step that caused it.
+The plan expected low-memory rings to need new prefetch and release logic; measuring first showed round order already read each window once, so we did not build it.
+What we did not finish is the production benchmark campaign: the chunk-size sweep and the prompt-length runs on \code{hetero-4} (\cref{sec:future}).
+
+\paragraph{What surprised us.}
+The unmodified system is not repeatable at temperature 0: it printed different text in 2 of 60 laptop runs.
+That changed our correctness test from ``same hash'' to ``same mismatch rate'', and it means a single differing run, ours or the baseline's, proves nothing.
+We were also surprised that Halda, prima.cpp's scheduler, put all 32 layers on rank~0 for short prompts, leaving nothing to pipeline, and by how much the sequential order re-reads from disk when memory is short: 5 to 8 times a device's layers per prompt.
+
+\paragraph{What did not work.}
+Timing on one laptop: devices sharing a processor slowed each other by about 1.45$\times$, so laptop speedups only show direction, and we moved timing to separate machines.
+Our first send-ahead version had no per-chunk state, and its output was silently wrong while every device reported success; we found it only by comparing generated text, then made it fail loudly by tagging every message.
+The prototype's one-round check counted rank~0's sub-graphs instead of the whole ring's layers, which misjudged rings like $(2,6,2)$; tracing edge-case rings by hand found it, and that ring is now in the regression suite.
+Our first container memory limits did not hold, because weights cached by one container were not charged to another, until each rank read its own copy of the model.
+
+\paragraph{Connection to the course.}
+The infrastructure applies the course's unit on containers, cloud, Terraform and architecture diagrams: one container image per code version, so every result is tagged with the code behind it; Terraform building development and production from one module; and diagrams of each in our README.
+The engine is model serving seen from the other end of the scalability of ML systems: a 4-bit model served from a ring of weak devices instead of a data center, where the KV cache decides whether overlapped work stays correct.
+To evaluate it we drew on the course's evaluation units: time to first token and time per output token as in MLPerf, correctness as mismatch rates with intervals rather than single runs, and a baseline with ablations for each part of the method (\cref{tab:ablations}).
+Around it, CI runs the tests and a real three-node ring on every image change, with 100\% pipeline coverage enforced on pull requests; run logs flow through a cleaning pipeline into Postgres views; nightly backups survive tearing production down; and profiling fixed the pipeline's three hot spots.
+The course's opening on AI product management is why we built the desktop app: a household will not type a command on every device.
+
+\paragraph{What we would do differently.}
+Run the production experiments in parallel with the engine instead of after it: the chunk-size setting landed late, so the cluster saw only two chunks.
+Budget cluster time and repeated runs from the start, since non-repeatable output means correctness claims need hundreds of runs.
+And test the engine on the low-memory case earlier: it is the case prima.cpp exists for, and the one where pipelining paid off most.
+
+\paragraph{Who did what.}
+Prithvi Seran built the engine (stage timing, the prototype, message tags, per-chunk state and the send rule) and, with Joshua Crisologo, the cluster infrastructure (node image, Terraform, the \code{penv} tool and CI).
+Joshua Crisologo built the data pipeline and database, the prompt sets, disk-read counters in stage timing, the low-memory measurements, and the profiling and coverage work.
+Tyseer Toufiq wrote the course submissions, the in-depth tests and input hardening of the run parser, and the desktop app.
+Vraj Shah ran the benchmarks and the testing behind our experiments.

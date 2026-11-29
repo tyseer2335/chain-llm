@@ -5,7 +5,7 @@ Running a language model at home keeps data private, works offline and costs not
 exo~\citep{exo2025}, distributed-llama~\citep{tadych2025distributedllama} and prima.cpp~\citep{li2026primacpp} pool several home devices instead.
 prima.cpp goes furthest: it splits layers across a \emph{ring} of heterogeneous devices, streams weights from disk when they do not fit, and runs a 70B model at 674\,ms per token on four consumer devices.
 
-Per-token speed is half the experience; before the first token, the whole prompt must be processed.
+\paragraph{Problem statement.} Per-token speed is half the experience; before the first token, the whole prompt must be processed.
 On our simulated four-device cluster, an 833-token prompt took 200--214\,s before generation began, then under half a second per token.
 prima.cpp sends a prompt chunk around the ring only after the previous one returns, so one device works while the rest wait (\cref{fig:timeline}).
 It does so deliberately: with too little memory, each device runs several layer windows per chunk, and naive overlap would need several in memory at once.
@@ -17,7 +17,7 @@ We present \emph{prima-batched}, which pipelines the prompt through the ring. Ou
   \item \textbf{A protocol with no scheduler on the workers} (\cref{sec:protocol}): tagged messages and a send rule on the master only.
   \item \textbf{A cost model} (\cref{sec:cost}) bounding the speedup by total over bottleneck device time.
   \item \textbf{Infrastructure} (\cref{sec:infra}) for repeatable measurement on simulated home hardware, including ring-wide stage timing: about 12,600 of the 14,400 lines we wrote.
-  \item \textbf{An evaluation} (\cref{sec:experiments}): 3.07$\times$ faster prompts when the model does not fit in memory, and 1.41--1.46$\times$ when it does, with identical output. \todo{prod \code{hetero-4} headline.}
+  \item \textbf{An evaluation} (\cref{sec:experiments}): 3.07$\times$ faster prompts when the model does not fit in memory, and 1.41--1.46$\times$ when it does, on a prompt of only two chunks, with identical output.
 \end{itemize}
 
 \begin{figure}[t]

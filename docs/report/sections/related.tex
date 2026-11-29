@@ -6,11 +6,10 @@ EdgeShard~\citep{zhang2024edgeshard}, LinguaLinked~\citep{zhao2023lingualinked},
 In industry, exo~\citep{exo2025} and distributed-llama~\citep{tadych2025distributedllama} split models across home machines, while Ollama~\citep{ollama2025}, MLC-LLM~\citep{mlcllm2025}, AirLLM~\citep{li2023airllm} and KTransformers~\citep{ktransformers2025} target one device.
 Most assume the devices together hold the model in memory; prima.cpp and TPI-LLM~\citep{li2025tpillm} drop that assumption, which is our setting.
 
-Closest to us is Jupiter~\citep{ye2025jupiter}, which pipelines the prefill \emph{within one sequence} across edge devices.
-It is evaluated on dedicated edge boards, which prima.cpp's authors note are beyond most households~\citep{li2026primacpp}, and also changes decoding with speculative decoding.
-We work in prima.cpp's multi-round ring, where devices may stream weights from disk, and require unchanged output; round order exists for the multi-round case.
+Closest to us is Jupiter~\citep{ye2025jupiter}, which also pipelines the prefill \emph{within one sequence}: it splits the prompt into sub-sequences and passes them through one contiguous stage of layers per device, keeping attention exact by caching the earlier sub-sequences' states, and picks sub-sequence lengths offline by dynamic programming over profiled latencies.
+Each stage must fit in its device's memory, the evaluation uses Jetson boards that prima.cpp's authors note are beyond most households~\citep{li2026primacpp}, and decoding is changed (speculative and outline-based).
+We work where those assumptions break: in prima.cpp's ring a device runs several layer windows per chunk and may stream them from disk, which is why round order and per-chunk KV state are needed. We leave decoding unchanged and require identical output; Jupiter's offline planner is a natural fit for choosing our chunk size (\cref{sec:future}).
 MDI-LLM~\citep{macario2025mdillm} keeps an edge pipeline busy with several sequences rather than one prompt; LOIP~\citep{sun2025loip} combines pipelining with offloading.
-\todo{read Jupiter's prefill section and sharpen this comparison.}
 
 \paragraph{Pipeline parallelism.}
 GPipe~\citep{huang2019gpipe} and PipeDream~\citep{narayanan2019pipedream} pipeline micro-batches in training; Megatron-LM's interleaved schedule~\citep{shoeybi2019megatron,narayanan2021megatron} gives each device several stages, like prima.cpp's layer windows; DeepSpeed-Inference~\citep{aminabadi2022deepspeed} pipelines inference in the data center.

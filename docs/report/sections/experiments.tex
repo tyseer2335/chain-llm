@@ -6,13 +6,13 @@
 \paragraph{Clusters and models.}
 Cluster runs use the \code{hetero-4} and \code{lowmem} profiles (\cref{sec:infra}) with Llama-3.1-8B-Instruct~\citep{grattafiori2024llama3} at 4 bits (Q4\_K\_M; 32 layers of about 130\,MB, 4.9\,GB); laptop runs use Llama-3.2-1B (16 layers); all on CPU.
 We set layer windows by hand, because for short prompts Halda put all 32 layers on rank~0, leaving nothing to pipeline.
-\todo{\code{hetero-4} on prod, and Halda's split.}
+The \code{lowmem} runs are on the production environment; the \code{hetero-4} runs are on the development environment, which uses the same profile (\cref{sec:infra}).
 
 \paragraph{Metrics and baseline.}
 TTFT is llama.cpp's prompt eval time (excluding model load) and TPOT its eval time per token, following MLPerf~\citep{reddi2020mlperf}; runs use temperature 0 and a fixed seed.
 Disk reads per device come from stage timing (\cref{sec:infra}), and agree with the containers' cgroup counters within 3\% in the laptop test (\cref{sec:lowmem}).
 The baseline is prima.cpp's sequential order on the same ring, windows and chunk size, run by the same binary with the normal send rule (\cref{sec:protocol}).
-\todo{also compare against the baseline at its best chunk size from the sweep.}
+Both orders always use the same chunk size; we did not tune the baseline's chunk size separately, which needs the chunk-size sweep (\cref{sec:future}).
 
 \paragraph{Correctness.}
 We compare generated text between pipelined and sequential runs at equal chunk size, with the scramble hook (\cref{sec:kvstate}) on every rank.
@@ -67,7 +67,7 @@ Below one window of room (240\,MB), round order also re-reads parts of the windo
 \subsection{Rings that fit in memory}
 \label{sec:results}
 
-\todo{Prod \code{hetero-4} numbers. Below: development cluster, two runs per case.}
+These runs, on the development cluster, are two per case, so they show the size of the effect rather than a precise speedup.
 
 \begin{table}[t]
 \centering
@@ -91,12 +91,12 @@ Here memory is not short, so the whole gain is overlap.
 \paragraph{The gain is less waiting, not faster compute.}
 Per-device compute on the two-round split was unchanged: 74.3/75.8\,s (off/on) on rank~0, 64.6/64.8 on rank~1, 42.2/42.0 on rank~2, 22.5/22.4 on rank~3.
 These give a ceiling of $203.6/74.3 \approx 2.7\times$ as chunks grow; two unequal chunks reach much less of it.
-\todo{TTFT vs.\ number of chunks, approaching the ceiling.}
+The cluster could only run two chunks when we measured, because the chunk size was not yet settable on every node, so how close more chunks come to the ceiling is untested there.
 
 \paragraph{The cost model predicts the speedup.}
 The one-round prototype ran a 901-token prompt three times each way (230.3/164.5, 236.2/161.1, 237.8/164.4\,s off/on): 235\,s to 163\,s, 1.44$\times$.
 From the first unpipelined run's per-device times, the model predicted about 160\,s.
-\todo{repeat for the two-round split and prod runs.}
+We checked the model on this one configuration only.
 
 \subsection{Correctness across ring shapes}
 \label{sec:correct}
@@ -108,4 +108,54 @@ The one deviation, a sensible sentence on $(5,5,6)$, did not recur in 12 reruns;
 On the cluster, pipelined and sequential output matched in all 14 runs (\cref{tab:lowmem,tab:dev}).
 Laptop speedups were 1.15--1.40$\times$, only directional since devices sharing a processor slowed each other by about 1.45$\times$.
 With a worker stopped mid-prompt, rank~0 timed out and reported the messages in flight rather than hanging.
-\todo{Track B: mismatch rate per build with a confidence interval.}
+As rates, pipelined output differed in 1.2\% of laptop runs (1/83; 95\% Wilson interval 0.2--6.5\%) and the unmodified system's in 3.3\% (2/60; 0.9--11.4\%).
+The intervals overlap and Fisher's exact test finds no difference ($p = 0.57$); these run counts cannot rule out a small change in the rate, which would need several hundred runs per build.
+
+\subsection{Ablations}
+\label{sec:ablations}
+
+\Cref{tab:ablations} varies each part of the method on its own; \cref{tab:memory} gives the memory sweep behind round order.
+Removing the send rule (pipelining off) is the baseline itself.
+Round order costs nothing when a ring needs more than one pass: two rounds gained as much as one on the cluster, and on the laptop three rounds gained the most.
+Below a device's full set of windows, the sequential order re-reads every window for every chunk, while round order reads each window once down to just over one window of room; prefetch made no difference at any limit, so we kept llama.cpp's default.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{@{}p{2.6cm}p{4.5cm}p{5.6cm}@{}}
+\toprule
+Varied & Settings & Result \\
+\midrule
+Send rule & off vs.\ on, all else fixed & 1.41--1.46$\times$ in memory (\cref{tab:dev}), 3.07$\times$ in low memory (\cref{tab:lowmem}), same output \\
+Rounds & 1 vs.\ 2 (cluster); 1--3 (laptop) & 1.41 vs.\ 1.46$\times$; 1.19, 1.25 (1 round), 1.15, 1.37 (2), 1.40$\times$ (3), laptop timing directional only \\
+Worker memory & 220\,MB--1\,GB (laptop) & round order reads each window once while one fits (\cref{tab:memory}) \\
+Prefetch & on vs.\ off (laptop) & no change in reads or time, e.g.\ 213--220 vs.\ 217--229\,MB in 6.0--6.2\,s at 260\,MB \\
+Chunk restore & scramble hook, restore step removed & wrong output; with the restore in place, output matches (\cref{sec:kvstate}) \\
+Depth, chunks & $D\in\{1,2,3,4,8\}$; 4 or 14 chunks & output unchanged (\cref{sec:correct}) \\
+\bottomrule
+\end{tabular}
+\caption{Ablations: each component varied with the rest fixed.}
+\label{tab:ablations}
+\end{table}
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{@{}llcc@{}}
+\toprule
+& & \multicolumn{2}{c}{Read per prompt (rank 1)} \\
+\cmidrule(l){3-4}
+Worker memory & Room for weights & Sequential & Round order \\
+\midrule
+1\,GB & all three windows & 0 & 0 \\
+360\,MB & about 2.5 windows & 1.6--1.7\,GB & -- \\
+280\,MB & about 1.4 windows & 3.25\,GB & 0.22\,GB \\
+260\,MB & just over one window & -- & 0.22\,GB \\
+240\,MB & under one window & 3.29\,GB & 1.4--1.7\,GB \\
+220\,MB & about half a window & -- & 2.5--3.4\,GB \\
+\bottomrule
+\end{tabular}
+\caption{Laptop, Llama-3.2-1B, windows $(2,2,2)$ (74\,MB each), 926 tokens in 15 chunks of 64. A dash is a limit we did not run that way.}
+\label{tab:memory}
+\end{table}
+
