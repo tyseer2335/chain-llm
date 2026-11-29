@@ -1,10 +1,8 @@
 \begin{abstract}
-prima.cpp runs 30--70B language models on a ring of home devices by splitting the model's layers across them, streaming weights from disk when they do not fit~\citep{li2026primacpp}.
-Its time to first token is long because the prompt goes around the ring one chunk at a time, so only one device works at any moment.
-We present \emph{prima-batched}, which lets devices work on different chunks of the same prompt at once, with output unchanged.
-Overlapping chunks naively silently corrupts the output, because llama.cpp keeps each chunk's KV cache position in shared state that later chunks overwrite.
-Our protocol fixes this with a per-chunk table on every device, tags every message with its chunk and round, and sends in \emph{round order}, so rings that need several passes per chunk can be pipelined and each device reads its weights once per prompt instead of once per chunk.
-On a simulated four-device home cluster running Llama-3.1-8B with too little memory to hold the model, prompt time fell from 400\,s to 130\,s (3.07$\times$), and each worker read 1\,GB from disk instead of 5--8\,GB.
-When the model fits in memory, prompt time fell 1.41--1.46$\times$ on a prompt of only two chunks. Output was identical in every cluster run.
-We also built the infrastructure that makes these measurements repeatable: resource-limited containers that mimic home devices, Terraform-managed clusters, CI that runs a real ring, ring-wide stage timing, and a tested pipeline from run logs to a results database.
+prima.cpp runs 30--70B language models on a ring of home devices, splitting the layers across them and streaming weights from disk when they do not fit~\citep{li2026primacpp}.
+Its prompt goes around the ring one chunk at a time, so only one device works at once, and a device short of memory re-reads its layers for every chunk.
+We present \emph{prima-batched}, which pipelines chunks of one prompt through the ring with output unchanged.
+It sends in \emph{round order}, so rings that need several passes per chunk can be pipelined, and it keeps each chunk's KV cache slot in a per-device table, without which overlapping chunks silently corrupts the output.
+On a simulated four-device home cluster running Llama-3.1-8B, prompt time fell from 400\,s to 130\,s (3.07$\times$) when the model does not fit in memory (each worker read 1\,GB from disk instead of 5--8\,GB) and 1.41--1.46$\times$ when it does, on a prompt of only two chunks. Output was identical in every cluster run.
+We also describe the infrastructure behind these measurements: containers that mimic home devices, Terraform-managed clusters, CI that runs a real ring, ring-wide stage timing, and a tested results pipeline.
 \end{abstract}

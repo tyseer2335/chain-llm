@@ -5,13 +5,13 @@
 All runs are on CPU; GPU backends compute asynchronously and need care with per-chunk buffers.
 Layer windows were hand-set, and each low-memory configuration was run at one prompt length, split and chunk size.
 The in-memory cluster results come from the development environment, two runs per case and two chunks, and the cost model was checked on one configuration.
-In low memory, generation stays slow (about 17.6\,s per token on \code{lowmem}): each token still passes every round, and pipelining only changes the prompt.
+Pipelining changes only the prompt, so generation in low memory stays slow (\cref{sec:lowmem}).
 The pipeline lives within one \code{llama\_decode} call, and the command-line program splits prompts over \code{n\_batch} (2,048 by default) into several calls, so long prompts drain the ring every 2,048 tokens. Raising \code{n\_batch} avoids this for single prompts; keeping the chunk table across calls would fix it generally.
 
 \paragraph{Future work and next steps.}
 \begin{itemize}
   \item \textbf{The production experiments we did not run}, for which the benchmark commands and database views exist (\cref{sec:infra}): a chunk-size sweep (32--512 tokens) to fit the cost model and find the baseline's best chunk size, TTFT across 1K--16K-token prompts on \code{hetero-4}, more chunks per prompt to approach the speedup ceiling, Halda's split against hand-set windows, and \code{lowmem} at other prompt lengths, with enough repeated runs for tight intervals.
-  \item \textbf{A pipeline-aware layer split.} Halda minimizes the sum of device times and assumes a device needs room for all its layers. With round order, a pipelined device needs room for one round's window only (\cref{sec:lowmem}), and its prompt time is set by the slowest device. A split for the prompt phase could use both, trading TTFT against TPOT.
+  \item \textbf{A pipeline-aware layer split.} A prompt-phase split could balance the slowest device (\cref{sec:cost}) and size windows to one round's memory (\cref{sec:lowmem}), trading TTFT against TPOT.
   \item \textbf{Automatic chunk size} from the fitted cost model.
   \item \textbf{Compressed activations}: 16- or 8-bit instead of 32-bit would cut link time 2--4$\times$ where links dominate, at the cost of exactness; early layers and activation outliers need care~\citep{bian2024compress,dettmers2022llmint8,xiao2023smoothquant}.
   \item \textbf{Prefetch at round boundaries and window release}, which saved nothing on our rings, may matter where one window only just fits.
