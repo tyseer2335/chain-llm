@@ -20,11 +20,11 @@ The prototype's one-round check counted rank~0's sub-graphs instead of the whole
 Our first container memory limits did not hold, because weights cached by one container were not charged to another, until each rank read its own copy of the model.
 
 \paragraph{Connection to the course.}
-The cluster is infrastructure as code: Terraform builds separate development and production environments from one module, and the node image is built once per code version so every result is tagged with the code that produced it.
-CI runs the unit tests and a real three-node ring on every image change, and the data pipeline keeps line and branch coverage at 100\%, enforced in CI and reported on each pull request.
-The results path follows the course's data engineering pattern: raw logs land in an object store, a pipeline cleans them into Postgres, and curated views feed the report.
-Production has disaster recovery: nightly database dumps and log copies go to a backup bucket that survives tearing the environment down, and a rebuilt node restores from it at boot.
-We profiled the pipeline and fixed the three hot spots it showed, and we benchmark against prima.cpp's own order run by the same binary, with ablations of each part of the method (\cref{tab:ablations}).
+The infrastructure applies the course's unit on containers, cloud, Terraform and architecture diagrams: one container image per code version, so every result is tagged with the code behind it; Terraform building development and production from one module; and diagrams of each in our README.
+The engine is model serving seen from the other end of the scalability of ML systems: a 4-bit model served from a ring of weak devices instead of a data center, where the KV cache decides whether overlapped work stays correct.
+To evaluate it we drew on the course's evaluation units: time to first token and time per output token as in MLPerf, correctness as mismatch rates with intervals rather than single runs, and a baseline with ablations for each part of the method (\cref{tab:ablations}).
+Around it, CI runs the tests and a real three-node ring on every image change, with 100\% pipeline coverage enforced on pull requests; run logs flow through a cleaning pipeline into Postgres views; nightly backups survive tearing production down; and profiling fixed the pipeline's three hot spots.
+The course's opening on AI product management is why we built the desktop app: a household will not type a command on every device.
 
 \paragraph{What we would do differently.}
 Run the production experiments in parallel with the engine instead of after it: the chunk-size setting landed late, so the cluster saw only two chunks.
