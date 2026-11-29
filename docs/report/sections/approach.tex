@@ -5,7 +5,7 @@
 \label{sec:exact}
 
 In a decoder-only transformer, chunk $c$ at layer $\ell$ depends only on chunk $c$'s activations from layer $\ell{-}1$ and on the keys and values that chunks before $c$ left at layer $\ell$, in the KV cache of the device that owns $\ell$.
-So any schedule is exact if \textbf{each device processes chunks in order for each of its layer windows}; a device may start chunk $c{+}1$ before chunk $c$ leaves the ring, as in TeraPipe~\citep{li2021terapipe}.
+So any schedule is exact if \textbf{each device processes chunks in order for each of its layer windows}; a device may start chunk $c{+}1$ before chunk $c$ leaves the ring.
 In floating point, results also depend on operation shapes, including where a chunk sits in the KV cache, so we give each chunk exactly the slot it would get sequentially (\cref{sec:kvstate}).
 Chunk size can still change rounding~\citep{goldberg1991floating,he2025nondeterminism}, so we always compare at equal chunk size.
 
@@ -18,7 +18,7 @@ Let $b_d$ be device $d$'s busy time per chunk, summed over its rounds, and $B=\m
   T_{\text{pipe}} \approx \textstyle\sum_d b_d + \text{links} + (C-1)B .
 \end{equation}
 The speedup is at most $\sum_d b_d/\max_d b_d$: up to 4$\times$ on four balanced devices, almost nothing if one device dominates.
-Halda minimizes $\sum_d b_d$, which suits generation but not a pipeline, which wants $\max_d b_d$ small.
+A pipeline wants $\max_d b_d$ small, which Halda's split does not target (\cref{sec:background}).
 If a stage costs $o + kn$ for $n$ tokens, the TTFT-optimal chunk size for an $N$-token prompt is about $n^\ast \approx \sqrt{N o_B/(\sum_d k_d - k_B)}$, with $o_B, k_B$ the bottleneck's, so it should grow with $\sqrt{N}$ rather than be fixed.
 The model ignores attention's growth as the cache fills, which affects both schedules equally.
 
@@ -28,17 +28,15 @@ The model ignores attention's growth as the cache fills, which affects both sche
 With one round, sending every chunk at once works.
 With several, if chunk~2 enters round~1 while chunk~1 is in round~2, a device needs two layer windows in memory at once, which is exactly what it cannot afford when rounds exist.
 We swap the loop order: \textbf{every chunk passes round $r$ before any chunk enters round $r{+}1$}, in chunk order within a round.
-Each device then needs one window at a time and reads it once per prompt instead of once per chunk; with one round this is the simple pipeline.
-Sequentially, a device needs room for \emph{all} its windows or it re-reads them for every chunk, so in low memory round order saves disk reads as well as idle time.
-We expected to also move prefetching to round boundaries and release finished windows, but measurement showed neither saves anything (\cref{sec:lowmem}), so round order alone is the low-memory mechanism.
+Each device then needs one window at a time and reads it once per prompt, where the sequential order needs room for all its windows or re-reads them every chunk; with one round this is the simple pipeline.
+No further memory management turned out to be needed (\cref{sec:lowmem}).
 
 \subsection{Per-chunk KV cache state}
 \label{sec:kvstate}
 
 \paragraph{The problem.}
-llama.cpp keeps the current chunk's state in the context, not the chunk: its KV slot (\code{kv\_self.head}), the cells attention spans (\code{kv\_self.n}), its positions and sequence ids, and its graph, built in one shared buffer.
-The next chunk overwrites all of it.
-Sequentially that is harmless. In a multi-round pipeline, chunk $c$ returns for round $r{+}1$ after later chunks have started round $r$ on the same device, so it writes keys and values into a later chunk's cells and attends over the wrong span (\cref{fig:kvstate}, left).
+The shared per-chunk state (\cref{sec:background}) is the KV slot (\code{kv\_self.head}), the cells attention spans (\code{kv\_self.n}), positions, sequence ids, and the graph's buffer.
+Sequentially, overwriting it is harmless. In a multi-round pipeline, chunk $c$ returns for round $r{+}1$ after later chunks have started round $r$ on the same device, so it writes keys and values into a later chunk's cells and attends over the wrong span (\cref{fig:kvstate}, left).
 
 \begin{figure}[t]
 \centering
@@ -83,7 +81,7 @@ Sequentially that is harmless. In a multi-round pipeline, chunk $c$ returns for 
     \end{scope}
   }
 \end{tikzpicture}
-\caption{One worker on a two-round ring, 256-token chunks. In round order, chunks 1--3 pass through round~1 before chunk~1 returns for round~2. Left: the device's context still describes the last chunk it set up, so chunk~1 lands in chunk~3's KV cells; the output is the garbage in \cref{tab:kvfail}. Right: the device restores chunk~1's slot, recorded when it was first seen, before running round~2.}
+\caption{One worker on a two-round ring, 256-token chunks: chunk~1 returns for round~2 after chunks 1--3 have passed round~1.}
 \label{fig:kvstate}
 \end{figure}
 
@@ -103,7 +101,7 @@ Send ahead, tag check on & none: rank~1 stops with ``activation message out of o
 Send ahead, tag check off & \code{.\ (o.\ \ \}" (\ \ \}"\ \ \}"\ \ \}"\ \ \}" (\ \ (} \\
 \bottomrule
 \end{tabular}
-\caption{Sending ahead on a two-round ring \emph{without} per-chunk KV state: silent garbage, or, with our tag check, an immediate error.}
+\caption{Sending ahead on a two-round ring without per-chunk KV state.}
 \label{tab:kvfail}
 \end{table}
 
@@ -140,11 +138,11 @@ A message that cannot go yet waits in rank~0's chunk table with its activations,
 
 \paragraph{One loop, two rules.}
 There is no separate pipelined code path: rank~0 and workers each run one message-driven loop, and a \emph{normal} rule (one message in the ring, each chunk finishing before the next starts) reproduces today's order.
-So our baseline is the same code with a different rule, and the step that introduced the loop was required to match unmodified prima.cpp's output and timings.
+So our baseline is the same code with a different rule.
 
 \paragraph{Flow control and fallback.}
 $D$ (\code{PRIMA\_PIPELINE\_DEPTH}, default 8) bounds what a slow device can queue; a 512-token chunk at hidden size 4096 is 8\,MB, and $D$ costs nothing once it is at least the ring size.
-Pipelining is opt-in (\code{PRIMA\_PIPELINE=1} on rank~0) and applies to a token prompt of one sequence with increasing positions, more than one chunk and device, and a causal, non-recurrent model; otherwise the normal rule runs.
+Pipelining is opt-in (\code{PRIMA\_PIPELINE=1} on rank~0) and applies to a token prompt meeting the single-sequence condition of \cref{sec:kvstate}, with more than one chunk and device and a causal, non-recurrent model; otherwise the normal rule runs.
 Rank~0 logs which path every multi-chunk prompt took, because a silent fallback looks exactly like ``no speedup''.
 If no message arrives within \code{PRIMA\_RECV\_TIMEOUT} seconds, rank~0 stops and reports how many messages were in the ring instead of hanging.
 

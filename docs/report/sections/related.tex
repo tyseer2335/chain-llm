@@ -23,7 +23,7 @@ Context parallelism~\citep{yang2025contextparallel} and Ring Attention~\citep{li
 VPP~\citep{shi2026vpp} and SGLang~\citep{lmsys2026sglangpp} now ship chunked pipeline prefill in data-center engines; we bring it to a few slow devices on Wi-Fi.
 
 \paragraph{Models larger than memory.}
-FlexGen~\citep{sheng2023flexgen} offloads weights and KV cache to CPU and disk, LLM in a flash~\citep{alizadeh2024flash} reads weights from flash, and PowerInfer~\citep{song2024powerinfer} splits work between a consumer GPU and CPU. Round order targets the same constraint, reading each window once per prompt rather than once per chunk (\cref{sec:lowmem}).
+FlexGen~\citep{sheng2023flexgen} offloads weights and KV cache to CPU and disk, LLM in a flash~\citep{alizadeh2024flash} reads weights from flash, and PowerInfer~\citep{song2024powerinfer} splits work between a consumer GPU and CPU; round order addresses the same constraint for a ring.
 
 \paragraph{Compressing activations.}
 AQ-SGD~\citep{wang2022aqsgd} quantizes activations between pipeline stages for training; \citet{bian2024compress} find this helps only in some settings and hurts accuracy in early layers.

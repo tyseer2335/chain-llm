@@ -4,8 +4,7 @@
 \subsection{Setup}
 
 \paragraph{Clusters and models.}
-We use two profiles (\cref{sec:infra}): \code{hetero-4}, where each device holds its layers, and \code{lowmem}, where workers have 0.75--1\,GB and must stream weights from disk.
-Cluster runs use Llama-3.1-8B-Instruct~\citep{grattafiori2024llama3} at 4 bits (Q4\_K\_M; 32 layers of about 130\,MB, 4.9\,GB); laptop runs use Llama-3.2-1B (16 layers); all on CPU.
+Cluster runs use the \code{hetero-4} and \code{lowmem} profiles (\cref{sec:infra}) with Llama-3.1-8B-Instruct~\citep{grattafiori2024llama3} at 4 bits (Q4\_K\_M; 32 layers of about 130\,MB, 4.9\,GB); laptop runs use Llama-3.2-1B (16 layers); all on CPU.
 We set layer windows by hand, because for short prompts Halda put all 32 layers on rank~0, leaving nothing to pipeline.
 \todo{\code{hetero-4} on prod, and Halda's split.}
 
@@ -25,7 +24,7 @@ A single mismatch therefore proves nothing, so we compare \emph{mismatch rates} 
 \label{sec:lowmem}
 
 This is the case prima.cpp exists for, and the one it would not pipeline.
-On prod's \code{lowmem} cluster (memory limits 1.5\,GB, 1\,GB, 1\,GB and 768\,MB), windows $(2,2,2,2)$ give each device 8 layers (about 1\,GB) in four rounds of 2.
+On prod's \code{lowmem} cluster, windows $(2,2,2,2)$ give each device 8 layers (about 1\,GB) in four rounds of 2.
 We ran a 1024-token synthetic prompt in 8 chunks of 128, three times each way, alternating, with each node's page cache emptied before every run.
 
 \begin{table}[t]
@@ -50,7 +49,7 @@ Prompt time & 400.2\,s & 130.3\,s & \multicolumn{2}{c}{\textbf{3.07$\times$}} \\
 \end{table}
 
 \paragraph{Pipelining is 3.07$\times$ faster, because devices stop re-reading their layers.}
-Prompt time fell from 400.2\,s to 130.3\,s, with identical text in all six runs (\cref{tab:lowmem}).
+Prompt time fell from 400.2\,s to 130.3\,s (\cref{tab:lowmem}).
 Each worker read its 8 layers once per prompt (about 1\,GB) instead of 5 to 8 times over the 8 chunks; rank~0's layers fit in 1.5\,GB, so it read them once either way.
 Sequentially every device waited 246--339\,s; pipelined, the phone, the slowest device, was busy for 121 of the 130\,s, so the ring ran at its bottleneck.
 Workers also computed less (84 to 65\,s on rank~1), because waiting for a page fault inside a layer counts as compute.
@@ -86,7 +85,7 @@ $(6,6,3,1)$   & 2 & 206.2, 213.0 & 140.5, 146.6 & 1.46$\times$ & 4/4 \\
 \end{table}
 
 \paragraph{Pipelining helps on one and two rounds.}
-\Cref{tab:dev}: 1.41$\times$ on one round and 1.46$\times$ on two, with identical text in all eight runs and unchanged generation speed (450--478\,ms per token).
+\Cref{tab:dev}: 1.41$\times$ on one round and 1.46$\times$ on two, with generation speed unchanged (450--478\,ms per token).
 Here memory is not short, so the whole gain is overlap.
 
 \paragraph{The gain is less waiting, not faster compute.}
@@ -106,18 +105,7 @@ On a laptop we covered five rings, $(8,8)$, $(5,5,6)$, $(2,3,3)$, $(2,2,2)$ and 
 We varied chunk size (256 and 64, giving 4 and 14 chunks) and depth $D\in\{1,2,3,4,8\}$, and ran a one-chunk prompt, which must fall back.
 Pipelined output matched sequential in 82 of 83 runs, and sequential runs matched each other in 54 of 54.
 The one deviation, a sensible sentence on $(5,5,6)$, did not recur in 12 reruns; 1/83 is indistinguishable from the unmodified system's 2/60.
-With the low-memory runs, pipelined and sequential output matched in every cluster run (14 of 14).
+On the cluster, pipelined and sequential output matched in all 14 runs (\cref{tab:lowmem,tab:dev}).
 Laptop speedups were 1.15--1.40$\times$, only directional since devices sharing a processor slowed each other by about 1.45$\times$.
 With a worker stopped mid-prompt, rank~0 timed out and reported the messages in flight rather than hanging.
 \todo{Track B: mismatch rate per build with a confidence interval.}
-
-\subsection{Remaining production experiments}
-\label{sec:planned}
-
-\todo{fill from the database's curated views, or cut what does not get run.}
-\begin{itemize}
-  \item \textbf{TTFT vs.\ prompt length} (1K--16K) on \code{hetero-4}, baseline and pipelined.
-  \item \textbf{Chunk-size sweep} (32--512), now that \code{UBATCH} sets it on every node: fits $o$ and $k$, finds the baseline's best chunk size, tests $n^\ast$.
-  \item \textbf{Ablations:} depth $D$; one vs.\ two rounds; hand-set vs.\ Halda's split; \code{lowmem} at other prompt lengths.
-  \item \textbf{Published numbers} for prima.cpp and exo, already in the database.
-\end{itemize}

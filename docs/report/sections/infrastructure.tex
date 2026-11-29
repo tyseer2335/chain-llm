@@ -1,9 +1,8 @@
 \section{Infrastructure}
 \label{sec:infra}
 
-We had no shared home cluster, and timing on one laptop is meaningless because devices sharing a processor slow each other down.
-So we built a simulated home cluster that anyone on the team can rebuild, and that records every run.
-At about 12,600 lines it is most of what we wrote (\cref{tab:infra-size}).
+We had no shared home cluster, and timing on one laptop is meaningless because devices sharing a processor slow each other down (\cref{sec:correct}).
+So we built a simulated home cluster that anyone on the team can rebuild, and that records every run (\cref{tab:infra-size}).
 
 \paragraph{Simulated home devices.}
 Each ring node is an EC2 instance running one container image, \code{prima-node}, built once per code version~\citep{merkel2014docker}.
@@ -35,7 +34,7 @@ The unit tests cover every line and branch of the pipeline's Python code; CI mea
 \paragraph{Ring-wide stage timing.}
 With \code{PRIMA\_STAGE\_TIMING=1}, rank~0 attaches a timing record to the activations it sends; each device appends its own (rank, chunk, sub-graph; setup, wait, compute and prefetch time; bytes read from storage and major page faults; wall-clock receive and send) and forwards them.
 One log on rank~0 thus holds every stage on every device, with no worker logs to collect, and nothing extra is sent when off.
-A summary tool reports busy time per device and link, the bottleneck and the ceiling $\sum_d b_d/\max_d b_d$, which let us check the cost model before building the pipeline.
+A summary tool reports busy time per device and link, the bottleneck and the speedup ceiling of \cref{sec:cost}, which let us check the cost model before building the pipeline.
 Link times depend on clock sync and, once chunks overlap, include queueing, so for pipelined runs the tool says so and omits the ceiling.
 
 \paragraph{Results pipeline.}

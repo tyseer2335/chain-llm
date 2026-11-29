@@ -9,7 +9,8 @@ Weights are memory-mapped, and a device \emph{prefetches} its next window while 
 The scheduler, Halda, profiles every device and solves an integer program (with HiGHS~\citep{huangfu2018highs}) for windows that minimize the \emph{sum} of per-device latency per token.
 
 For a prompt, \code{llama\_decode} splits the batch into chunks of up to \code{n\_ubatch} tokens (default 512).
-Rank~0 sends each chunk around the ring and \emph{blocks} until it returns before starting the next.
-Workers expect messages in that fixed order, and messages carry no chunk or round identity.
-Each chunk reuses shared buffers and graph memory, and gets its KV cache slot when it starts.
-These three facts are what our change removes.
+Three things then serialize the ring, and our change removes each:
+rank~0 \emph{blocks} until a chunk returns before sending the next (\cref{sec:protocol});
+workers expect messages in that fixed order, and messages carry no chunk or round identity (\cref{sec:protocol});
+and each chunk's KV cache slot and graph live in shared state that the next chunk overwrites (\cref{sec:kvstate}).
+A device that cannot hold all its windows also re-reads them from disk for every chunk.
