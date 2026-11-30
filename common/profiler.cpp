@@ -988,6 +988,14 @@ numjobs=%d
     const char * block_size = op_rand ? page_size_str : readahead_str;
     const char * ioengine   = "posixaio";
 
+#if defined(__APPLE__)
+    // fio keeps every job's state in one System V shared memory segment, and macOS allows
+    // 4 MB by default (kern.sysv.shmmax). Two jobs of 9 or more threads each don't fit, and
+    // fio fails with "failed to setup shm segment" (a 10-core Mac with -t 10). Disk
+    // bandwidth doesn't need more than 8 threads to measure.
+    n_threads = std::min(n_threads, 8);
+#endif
+
     check_env_path(); // ensure the fio bin file can be found
 
     int num_try = 0;

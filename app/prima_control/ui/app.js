@@ -239,6 +239,7 @@ function render(s) {
   $("setup-problem").textContent = s.problem || "Ready: the app will start prima.cpp on each device over SSH.";
   $("setup-problem").className = "small " + (s.problem ? "bad" : "");
   $("start-btn").disabled = !s.canStart;
+  $("start-btn").textContent = s.startLabel;
 
   // 3. start the ring
   const active = ["starting", "running", "failed", "benchmark"].includes(s.ringStatus);
@@ -249,6 +250,7 @@ function render(s) {
   $("start-idle-line").textContent = s.ringStatus === "failed" ? "Fix the problem above, then try again." :
     (s.ringStatus === "stopped" ? "The ring is stopped. Start it again with the same settings." : (s.ring.length ? `Ready to start on ${s.ring.length} devices.` : "Pick devices first."));
   $("start-btn-2").disabled = !s.canStart;
+  $("start-btn-2").textContent = s.startLabel;
   show("start-active", active);
   const layersFor = (m) => {
     const got = (s.measured || []).find((r) => r.label === m.label);

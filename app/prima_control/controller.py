@@ -33,7 +33,13 @@ BUILD_STEPS = ("# on the device, after installing the dependencies listed in the
                "make USE_HIGHS=1 -j")
 START_TIMEOUT = 15 * 60   # seconds for a ring to come up (big models load slowly from disk)
 BENCH_TIMEOUT = 60 * 60
+
+
 HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$")
+
+
+class _Cancelled(Exception):
+    """Stop was pressed during a benchmark."""
 
 
 @dataclass
@@ -99,6 +105,9 @@ class Controller:
         self.chat_busy = False
         self.chat_stop = threading.Event()
         self.bench = {"busy": False, "line": "", "pct": 0, "msg": "", "result": None}
+        self.bench_cancel = threading.Event()   # set by Stop: the benchmark ends and doesn't restart the ring
+        # rank 0's log from each benchmark run, kept here because the next start overwrites it on the device
+        self.bench_dir = None if demo else app_dir() / "benchmarks"
         self._ring_gen = 0              # bumps when a ring is started or stopped
         self._load()
         if demo:
@@ -353,6 +362,9 @@ class Controller:
         missing = [d.label for d in ring if model.file not in d.probe.models]
         if missing:
             return f"{model.label} is missing on {', '.join(missing)}."
+        if not ring[0].probe.prima_server:
+            return (f"{ring[0].label} is rank 0, which runs the chat server, but llama-server isn't built there "
+                    f"(make llama-server). Build it, or move a device that has it to rank 0.")
         if self.split_mode == "halda" and not ring[0].probe.highs:
             return f"Halda runs on rank 0, which needs prima.cpp built with HiGHS; {ring[0].label} doesn't have it."
         if self.split_mode == "manual" and any(self.window_for(d) < 1 for d in ring):
@@ -515,12 +527,16 @@ class Controller:
 
     # ------------------------------------------------------------- the ring
     def start_ring(self):
+        """Start the ring with the current settings. A ring that is already running or
+        starting is stopped first, so Start also means "restart with these settings"."""
         problem = self.start_problems()
         if problem:
             return self._msg("model_msg", problem, False)
         ring = self.ring_devices()
         settings = self.settings()
         with self.lock:
+            # the ring being replaced: its processes are stopped before the new one starts
+            old = [(d, m["pid"]) for m in self.ring["members"] if m.get("pid") and (d := self._device(m["id"]))]
             self._ring_gen += 1
             gen = self._ring_gen
             self.ring = {"status": "starting", "settings": settings, "halda": None, "measured": None, "error": "",
@@ -528,14 +544,41 @@ class Controller:
                              {"id": d.id, "label": d.label, "host": d.host, "pid": None, "stage": 0, "window": None, "error": ""}
                              for d in ring]}
             self.chat_stop.set()
+        if old:
+            self._log("stopping the running ring first")
         self._log(f"starting {settings.model_file} on {len(ring)} devices" +
                   (", Halda picks the split" if settings.layer_window is None else ", split " + ",".join(map(str, settings.layer_window))) +
                   (f", pipelining on (-ub {settings.chunk})" if settings.pipelining else f", pipelining off (-ub {settings.chunk})"))
-        self._thread(self._run_ring, gen, ring, settings, "server")
+        self._thread(self._run_ring, gen, ring, settings, "server", old)
+        return True
+
+    def _free_ports(self, gen, ring, settings):
+        """Before any rank starts: on every device, stop prima.cpp left running from before (a
+        closed app, a crash, or a ring started by hand), which would otherwise make the new
+        ring fail with "Address already in use". Another program on a port stops the start."""
+        extra = settings.extra_args or ""
+        data = re.search(r"--data-port[ =](\d+)", extra)
+        signal = re.search(r"--signal-port[ =](\d+)", extra)
+        for i, d in enumerate(ring):
+            if gen != self._ring_gen:
+                return False
+            cmd = ring_lib.free_ports_command(i, int(data[1]) if data else 9000, int(signal[1]) if signal else 10000)
+            _, out, _ = self._conn(d).run(cmd, timeout=30)
+            freed, busy = ring_lib.parse_free_ports(out)
+            if freed:
+                self._log(f"[{d.label}] stopped prima.cpp left running from before (pid {', '.join(freed)})")
+            if busy:
+                port, program = busy[0]
+                raise SSHError(f"{d.label}: port {port} is in use by {program}, so prima.cpp can't start there. "
+                               "Close that program, or choose other ports with --data-port and --signal-port "
+                               "in Extra prima.cpp flags.")
         return True
 
     def _launch(self, gen, ring, settings, mode, **kw):
-        """Start every rank (workers first, then rank 0), recording pids."""
+        """Free the ports, then start every rank (workers first, then rank 0), recording pids.
+        Returns False if the ring was stopped meanwhile."""
+        if not self._free_ports(gen, ring, settings):
+            return False
         members = self.members(ring)
         for i in list(range(1, len(ring))) + [0]:
             if gen != self._ring_gen:
@@ -566,6 +609,11 @@ class Controller:
                 self._log(f"[{d.label}] Using window size: {st['window']}, GPU layers: 0")
             if i == 0 and self.ring["halda"] is None and parse_log.ALLOCATION in text:
                 self._read_halda(ring, text)
+            if st["left_out"]:  # Halda gave it no layers and it exited: the ring goes on without it
+                if not m.get("left_out"):
+                    m["left_out"], m["stage"] = True, 3
+                    self._log(f"[{d.label}] Halda gave this device no layers, so it left the ring")
+                continue
             if alive.strip() != "alive" and not (i == 0 and mode == "cli" and m["window"]):
                 m["error"] = st["error"] or "prima.cpp exited; see ~/.prima-control/rank%d.log on the device" % i
                 return False, m
@@ -588,8 +636,9 @@ class Controller:
         self.ring["measured"] = rows
         self._log(f"[{ring[0].label}] Halda split: {', '.join(map(str, split))}")
 
-    def _run_ring(self, gen, ring, settings, mode):
+    def _run_ring(self, gen, ring, settings, mode, old=()):
         try:
+            self._kill(old)
             if not self._launch(gen, ring, settings, mode):
                 return
             started = time.time()
@@ -618,21 +667,42 @@ class Controller:
         except SSHError as e:
             if gen == self._ring_gen:
                 self._log("ring failed: " + str(e))
-                self._stop_processes(ring)  # leave nothing half-started on the devices
+                # leave nothing half-started: this ring's own processes only, since another
+                # copy of the app may have started a ring on these devices since
+                self._kill([(d, m["pid"]) for d, m in zip(ring, self.ring["members"]) if m.get("pid")])
+                for m in self.ring["members"]:
+                    m["pid"] = None
                 self.ring["status"], self.ring["error"] = "failed", str(e)
                 self._changed()
 
-    def _stop_processes(self, ring):
-        for i, d in enumerate(ring):
-            m = self.ring["members"][i] if i < len(self.ring["members"]) else {}
-            if m.get("pid"):
-                try:
-                    self._conn(d).run(ring_lib.stop_command(m["pid"]))
-                except SSHError:
-                    pass
-                m["pid"] = None
+    def _kill(self, targets):
+        """Stop these processes, [(device, pid)]: one ring's own, and nothing else."""
+        for d, pid in targets:
+            try:
+                self._conn(d).run(ring_lib.stop_command(pid))
+            except SSHError:
+                pass
+
+    def _stop_processes(self, devices):
+        """Stop prima.cpp on these devices (a ring, in rank order): every process the app
+        started there (its pid files) and any prima.cpp still listening on the rank's ports,
+        so nothing is left to block the next start. For Stop, which means everything."""
+        for i, d in enumerate(devices):
+            try:
+                self._conn(d).run(ring_lib.free_ports_command(i), timeout=30)
+            except SSHError:
+                pass
+            for m in self.ring["members"]:
+                if m["id"] == d.id:
+                    m["pid"] = None
 
     def stop_ring(self, final="stopped"):
+        """The Stop and Cancel buttons, and closing the app: stop prima.cpp on every device,
+        and end a running benchmark without it restarting the ring."""
+        self.bench_cancel.set()
+        return self._stop(final)
+
+    def _stop(self, final):
         with self.lock:
             self._ring_gen += 1
             ring_ids = [m["id"] for m in self.ring["members"]]
@@ -703,16 +773,32 @@ class Controller:
                 text = (Path(tmp) / "synthetic" / "app" / f"{rec['prompt_id']}.txt").read_text()
         ring = self.ring_devices_running()
         settings = self.ring["settings"]
+        self.bench_cancel.clear()
         self.bench.update(busy=True, msg="", line="Uploading the prompt to rank 0", pct=2)
         self._changed()
         self._thread(self._bench, ring, settings, text)
         return True
+
+    def _save_bench(self, stamp, name, text):
+        """Keep a benchmark file in bench_dir/<stamp>/; returns that folder, or None."""
+        if not self.bench_dir:
+            return None
+        folder = self.bench_dir / stamp
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text(text, encoding="utf-8")
+            return folder
+        except OSError as e:
+            self._log(f"couldn't save {name}: {e}")
+            return None
 
     def _bench(self, ring, settings, text):
         results = {}
         steps = ["Restarting the ring with pipelining off", "Reading the prompt with pipelining off",
                  "Restarting the ring with pipelining on", "Reading the prompt with pipelining on",
                  "Restarting the chat server"]
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        cancelled = False
         try:
             r0 = ring[0]
             self._conn(r0).run(f"mkdir -p {sh_path(ring_lib.STATE_DIR)}")
@@ -725,17 +811,22 @@ class Controller:
             for k, label in enumerate(["off", "on"]):
                 s = ring_lib.RingSettings(**{**asdict(settings), "pipelining": label == "on"})
                 self.bench.update(line=steps[2 * k], pct=5 + 40 * k)
-                self.stop_ring(final="benchmark")
+                self._stop("benchmark")
                 with self.lock:
+                    if self.bench_cancel.is_set():
+                        raise _Cancelled
                     self._ring_gen += 1
                     gen = self._ring_gen
                     self.ring.update(status="benchmark", members=[
                         {"id": d.id, "label": d.label, "host": d.host, "pid": None, "stage": 0, "window": None, "error": ""} for d in ring])
-                self._launch(gen, ring, s, "cli", stage_timing=True, prompt_file=remote_prompt)
+                if not self._launch(gen, ring, s, "cli", stage_timing=True, prompt_file=remote_prompt):
+                    raise _Cancelled  # Stop was pressed while it started
                 started = time.time()
                 self.bench.update(line=steps[2 * k + 1], pct=15 + 40 * k)
                 self._changed()
                 while True:
+                    if self.bench_cancel.is_set():
+                        raise _Cancelled
                     loaded, failed = self._poll(ring, "cli")
                     _, alive, _ = self._conn(r0).run(ring_lib.alive_command(self.ring["members"][0]["pid"]))
                     if alive.strip() != "alive":
@@ -746,19 +837,37 @@ class Controller:
                         raise SSHError("the benchmark run took over an hour")
                     time.sleep(1)
                 _, log_text, _ = self._conn(r0).run(ring_lib.full_log_command(0), timeout=120)
+                # the device's copy is overwritten when the ring restarts, so keep this one
+                self._save_bench(stamp, f"pipelining-{label}-rank0.log", log_text)
                 log = parse_log.parse(log_text)
                 if log["prefill_ms"] is None:
                     raise SSHError("rank 0 printed no prompt timing; see ~/.prima-control/rank0.log on " + r0.label)
                 results[label] = {"log": log, "summary": stages.summarize(log_text, log)}
                 self._log(f"benchmark, pipelining {label}: {log['prefill_ms'] / 1000:.1f} s for {log['prompt_tokens']} tokens")
-                self.stop_ring(final="benchmark")
-            self.bench["result"] = self._bench_result(ring, results)
+                self._stop("benchmark")
+            result = self._bench_result(ring, results)
+            saved = self._save_bench(stamp, "result.json", json.dumps(
+                {"settings": asdict(settings), "devices": [d.label for d in ring], "prompt_tokens": result["tokens"],
+                 "off_ms": result["off_ms"], "on_ms": result["on_ms"], "same_output": result["same"],
+                 "chunks": result["chunks"], "charts": result["charts"]}, indent=2))
+            result["saved"] = str(saved).replace(str(Path.home()), "~", 1) if saved else None
+            self.bench["result"] = result
+        except _Cancelled:
+            cancelled = True
         except (SSHError, OSError) as e:
             self.bench["msg"] = "Benchmark failed: " + str(e)
             self._log("benchmark failed: " + str(e))
+        self.ring["settings"] = settings
+        if cancelled or self.bench_cancel.is_set():
+            # Stop was pressed: leave the ring stopped, with nothing started just before it running
+            self._stop_processes(ring)
+            self.ring["status"] = "stopped"
+            self.bench.update(busy=False, line="", pct=0, msg="Benchmark stopped.")
+            self._log("benchmark stopped")
+            self._changed()
+            return
         self.bench.update(line=steps[4], pct=95)
         self._changed()
-        self.ring["settings"] = settings
         self.bench["busy"] = False
         self.start_ring()
 

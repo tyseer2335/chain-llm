@@ -43,8 +43,9 @@ def build(c):
             "ssh": f"{d.user}@{d.host}" + (f":{d.port}" if d.port != 22 else ""),
             "os": p.distro if p.ok else ("Windows" if p.windows else "-"),
             "spec": f"{p.cores} cores · {gb(p.mem_avail_gb)} of {gb(p.mem_total_gb)} free" if p.ok else "-",
-            "prima": (d.prima_dir + (" · with HiGHS" if p.highs else "")) if d.status == "ready"
-                     else (f"no llama-cli / llama-server in {d.prima_dir}" if d.status == "noprima" else "-"),
+            "prima": (d.prima_dir + (" · with HiGHS" if p.highs else "")
+                      + ("" if p.prima_server else " · no llama-server, so not rank 0")) if d.status == "ready"
+                     else (f"no llama-cli in {d.prima_dir}" if d.status == "noprima" else "-"),
             "models": ", ".join(sorted(p.models)) if p.models else ("none in " + d.models_dir if p.ok else "-"),
             "status": text, "kind": kind, "detail": d.error if d.status == "unreachable" else "",
             "selected": d.id in c.selected and d.status == "ready",
@@ -123,15 +124,22 @@ def build(c):
         for k, text in enumerate(CHECKS[:n]):
             label = text + (f" ({m['window']})" if k == 2 and m["window"] else "")
             checks.append({"text": label, "state": "done" if stage > k else ("now" if stage == k else "todo")})
+        if m.get("left_out"):  # Halda gave it no layers; the ring runs without it
+            checks = checks[:2] + [{"text": "left out by Halda (no layers)", "state": "todo"}]
+            member_rows.append({"rank": i, "label": m["label"], "checks": checks, "error": "", "status": "Left out"})
+            continue
         ready = stage >= n
         member_rows.append({"rank": i, "label": m["label"], "checks": checks, "error": m["error"],
                             "status": "Ready" if ready else (m["error"] and "Failed" or CHECKS[min(stage, n - 1)] + "...")})
     joined = sum(1 for r in member_rows if r["status"] == "Ready")
+    left_out = [r["label"] for r in member_rows if r["status"] == "Left out"]
     titles = {"idle": "Start the ring", "starting": "Starting the ring", "running": "The ring is running",
               "stopped": "The ring is stopped", "failed": "The ring failed to start", "benchmark": "Benchmark running"}
     lines = {"idle": "Nothing is running yet.",
              "starting": f"Starting prima.cpp on {len(member_rows)} devices over SSH. {joined} of {len(member_rows)} ready.",
-             "running": f"{rs['settings'].model_file if rs['settings'] else ''} on {len(member_rows)} devices. Every device has joined.",
+             "running": f"{rs['settings'].model_file if rs['settings'] else ''} on {len(member_rows) - len(left_out)} devices. "
+                        + (f"Halda left out {', '.join(left_out)} (it gave it no layers)." if left_out
+                           else "Every device has joined."),
              "stopped": "Stopped. Start it again with the same settings.",
              "failed": rs["error"], "benchmark": c.bench["line"]}
 
@@ -167,7 +175,8 @@ def build(c):
             "onPct": round(res["on_ms"] / res["off_ms"] * 100, 1) if res["off_ms"] else 100,
             "same": res["same"],
             "note": f"{res['tokens']:,} tokens" + (f" in {res['chunks']} chunks" if res.get("chunks") else "")
-                    + f" on {len(res['charts'][0]['rows'])} devices. Times are prima.cpp's prompt eval time from rank 0's perf report.",
+                    + f" on {len(res['charts'][0]['rows'])} devices. Times are prima.cpp's prompt eval time from rank 0's perf report."
+                    + (f" Logs saved in {res['saved']}." if res.get("saved") else ""),
             "charts": charts if res["has_stages"] else [],
         }
 
@@ -192,6 +201,8 @@ def build(c):
                         + ("Halda split" if halda else "split " + ", ".join(map(str, windows)))
                         + (f" · pipelining on, chunks of {c.chunk}" if c.pipelining else " · pipelining off"),
         "problem": problem, "canStart": not problem and status not in ("starting", "benchmark"),
+        # Start stops a running ring first, so while one runs the button restarts it
+        "startLabel": "Restart with these settings" if status == "running" else "Start the ring",
         "ringStatus": status, "ringTitle": titles.get(status, status), "ringLine": lines.get(status, ""),
         "members": member_rows,
         "measured": rs["measured"],
@@ -202,7 +213,7 @@ def build(c):
                     "line2": ("Halda split " + ", ".join(map(str, rs["halda"])) if rs.get("halda") else
                               ("split " + ", ".join(map(str, rs["settings"].layer_window)) if rs["settings"] and rs["settings"].layer_window else "Halda split"))
                              + (" · pipelining on" if (rs["settings"] or settings).pipelining else " · pipelining off"),
-                    "canStop": status in ("running", "starting"), "canRestart": status in ("stopped", "failed")},
+                    "canStop": status in ("running", "starting", "benchmark"), "canRestart": status in ("stopped", "failed")},
         "chat": {"messages": messages, "busy": c.chat_busy, "msg": c.chat_msg,
                  "canSend": running and not c.chat_busy and not c.bench["busy"],
                  "line": "Paused while the benchmark restarts the ring." if c.bench["busy"] else
