@@ -370,6 +370,27 @@ class Flow(unittest.TestCase):
         self.assertFalse(snap["Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf"]["canUpload"])  # on both devices
         self.assertTrue(snap["Llama-3.2-1B-Instruct-Q4_K_M.gguf"]["canUpload"])
 
+    def test_extra_flags_with_an_unclosed_quote_block_start_without_breaking_the_app(self):
+        # Used to freeze the app: every snapshot raised "No closing quotation", and the
+        # saved setting kept it frozen after a restart.
+        self.fix_devices_and_model()
+        c = self.c
+        self.assertEqual(c.start_problems(), "")
+        c.set_option("extra_args", '--note "test')
+        self.assertEqual(c.extra_args, '--note "test')        # kept as typed, to fix in place
+        snap = c.snapshot()                                     # the screens still build
+        self.assertIn("check your quotes", snap["problem"])
+        self.assertFalse(snap["canStart"])
+        self.assertEqual(len(snap["commands"]), 1)
+        self.assertIn("No closing quotation", snap["commands"][0])
+        self.assertFalse(c.start_ring())                       # refused up front, no thread
+        self.assertEqual(c.ring["status"], "idle")
+        c.set_option("extra_args", '--note "test"')
+        snap = c.snapshot()
+        self.assertEqual(snap["problem"], "")
+        self.assertTrue(snap["canStart"])
+        self.assertIn("--note test", snap["commands"][0])
+
     def test_halda_needs_highs_on_rank0(self):
         self.fix_devices_and_model()
         c = self.c

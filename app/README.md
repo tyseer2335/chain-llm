@@ -60,7 +60,7 @@ On each device the app keeps its logs in `~/.prima-control/` (`rank<N>.log`), wh
 | The window and the UI | `prima_control/__main__.py`, `api.py`, `ui/` |
 | The simulated cluster behind `--demo` and the tests | `prima_control/demo.py` |
 
-Tests, in the environment `run.sh` sets up (they need paramiko from `requirements.txt`): `cd app && .venv/bin/python -m unittest discover -s tests -v`. The 48 tests take about three minutes. They check the commands sent over SSH and how the answers are read, and run the whole flow against the simulated cluster.
+Tests: `cd app && .venv/bin/python -m unittest discover -s tests -v` in the environment `run.sh` sets up, or `python3` after `python3 -m pip install paramiko httpx` (as CI does). The 49 tests take about three minutes. They check the commands sent over SSH and how the answers are read, and run the whole flow against the simulated cluster.
 
 ## On real devices
 

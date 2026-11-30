@@ -69,7 +69,7 @@ The full design is in [docs/pipelining-design.md](docs/pipelining-design.md), an
 - **Fits in memory (development, `hetero-4` profile, the same profile as production).** 1.41× on a one-pass split and 1.46× on a two-pass split, two runs each. Each device's compute time did not change; the gain is entirely less waiting.
 - **Correctness.** On five laptop rings covering the protocol's edge cases, pipelined output matched the original in 82 of 83 runs. The unmodified system itself differs in about 2 of 60 runs at temperature 0, so the two rates are statistically indistinguishable.
 
-Production benchmarks on `hetero-4` (prompt lengths, chunk-size sweep) are in progress. Everything is written up in the [final report](docs/report/); build the PDF with `cd docs/report && tectonic main.tex`.
+Production benchmarks on `hetero-4` (prompt lengths, chunk-size sweep) are in progress. Everything is written up in the **[final report (PDF)](docs/report/final_report.pdf)**; the LaTeX source is in [docs/report](docs/report/).
 
 ## Try it
 
@@ -184,7 +184,7 @@ infra/
 pipeline/                       # data pipeline: run logs in S3 -> Postgres tables and views
   profiling/                    # cProfile of the pipeline, before and after
 app/                            # prima control, the desktop app
-.github/workflows/              # CI: image + ring check, infra tests, pipeline tests + coverage, prod deploy
+.github/workflows/              # CI: image + ring check, infra tests, pipeline tests + coverage, app tests + lint, prod deploy
 docs/
   pipelining-design.md          # design, cost model and checks for the engine
   pipelining-implementation-plan.md   # every engine step with its tests and results
@@ -318,7 +318,8 @@ Every suite runs without AWS.
 | **Data pipeline** (100% line and branch coverage) | `cd pipeline && python3 -m unittest discover -s tests`<br/>with coverage: `pip install -r requirements-dev.txt && python3 -m pytest --cov` | ✅ `pipeline.yml`, with the coverage badge and a comment on each PR |
 | **Engine ring check** (3-node ring in Docker) | `./penv local check` | ✅ `image.yml`, on every image build |
 | **Infrastructure** (`./penv`, node scripts, Terraform with mocked AWS) | `infra/tests/test-penv.sh`<br/>`infra/node/tests/test-idle-shutdown.sh`<br/>`infra/node/tests/test-restore.sh`<br/>`terraform -chdir=infra/modules/environment test` (after `init -backend=false`) | ✅ `infra.yml` |
-| **Desktop app** (48 tests, against a simulated cluster) | `app/run.sh --demo` once to set up `app/.venv`, then<br/>`cd app && .venv/bin/python -m unittest discover -s tests` | Not yet |
+| **Desktop app** (49 tests, against a simulated cluster) | `python3 -m pip install paramiko httpx`, then<br/>`cd app && python3 -m unittest discover -s tests` | ✅ `app.yml` |
+| **Lint** (real errors in our Python: undefined names, unused imports) | `pip install ruff && ruff check --isolated --select F,E9 app pipeline` | ✅ `app.yml` |
 
 Before opening a PR that touches the C++ code, run `./penv local check`. More detail: [pipeline/README.md](pipeline/README.md#tests-and-coverage) and [docs/infra.md](docs/infra.md#testing-the-infrastructure-code).
 
@@ -487,10 +488,10 @@ branch ─► local check ─► your dev env ─► PR + CI ─► merge ─►
 | Low-memory rings | ✅ Measured on prod: 3.07× faster, each device reads its layers once |
 | Rings that fit in memory | ✅ 1.41-1.46× on dev. ⏳ Prod benchmarks on `hetero-4` (prompt lengths, chunk-size sweep) in progress |
 | Infrastructure: node image, Terraform dev and prod, `./penv`, backups and restore | ✅ Built, applied and in use |
-| CI: image + ring check, infra tests, pipeline tests + coverage, manual prod deploy | ✅ |
+| CI: image + ring check, infra tests, pipeline tests + coverage, app tests + lint, manual prod deploy | ✅ |
 | Data pipeline and results database | ✅ 100% test coverage |
 | Desktop app (prima control) | ✅ Built and tested against a simulated cluster. ⏳ First run on physical laptops |
-| Final report | ⏳ Draft in [docs/report](docs/report/) |
+| Final report | ✅ [docs/report/final_report.pdf](docs/report/final_report.pdf) |
 | Compressed activations | Not started; future work |
 
 ## Documentation
@@ -504,7 +505,7 @@ branch ─► local check ─► your dev env ─► PR + CI ─► merge ─►
 | [pipeline/README.md](pipeline/README.md) | The data pipeline: what it ingests, cleaning rules, tables and views, tests |
 | [app/README.md](app/README.md) | The desktop app: setup on each system, what each laptop needs |
 | [docs/work-plan.md](docs/work-plan.md) | How the work was split into the engine and measurement tracks |
-| [docs/report/](docs/report/) | The final report (LaTeX) |
+| [docs/report/final_report.pdf](docs/report/final_report.pdf) | **The final report** (LaTeX source in [docs/report/](docs/report/)) |
 
 ## Running prima.cpp by hand
 

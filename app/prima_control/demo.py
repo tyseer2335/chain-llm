@@ -201,9 +201,9 @@ class Cluster:
             lines.append(f"pipeline: on, {p['prompt_tokens']} tokens in chunks of up to {p['chunk']}, 1 rounds, depth 8")
         lines += ["generate: n_ctx = 4096, n_batch = 2048, n_predict = 16, n_keep = 1", "",
                   "[prompt] The ring printed the same sixteen tokens with pipelining off and on.", ""]
-        lines += [f"llama_perf_context_print:        load time =     1834.70 ms",
+        lines += ["llama_perf_context_print:        load time =     1834.70 ms",
                   f"llama_perf_context_print: prompt eval time = {secs * 1000:10.2f} ms / {p['prompt_tokens']:5d} tokens",
-                  f"llama_perf_context_print:        eval time =     7200.00 ms /    15 runs",
+                  "llama_perf_context_print:        eval time =     7200.00 ms /    15 runs",
                   f"llama_perf_context_print:       total time = {secs * 1000 + 9000:10.2f} ms"]
         if p["stage"]:
             # Compute time per device is the same with pipelining off and on; what changes
