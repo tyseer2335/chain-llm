@@ -45,8 +45,8 @@ Prompts come from synthetic, ShareGPT and LongBench sets, 128 to 16K tokens.
 \paragraph{Running a ring of real laptops.}
 The cluster is for measurement; for a household we added \emph{prima control} (pull request \#40), a desktop app for macOS, Windows and Linux that replaces typing a command on every device.
 It reaches each laptop over SSH with the user's keys, checks for prima.cpp and the model, copies the model where it is missing, starts the ring with the same flags as our node scripts, and offers chat through rank~0's server and an off-versus-on benchmark parsed by the results pipeline.
-We ran it on two MacBooks over a phone hotspot (Llama-3.1-8B, 16 layers each): an 833-token prompt in 7 chunks went from 25\,s to 14--15\,s with pipelining (1.74$\times$, same output) in two runs, under the ceiling of about 1.9$\times$ that the Macs' busy times (about 13 and 11--12\,s) give (\cref{sec:cost}).
-Those runs found bugs its simulated cluster had missed, such as a restart colliding with the old ring's ports and macOS's 4\,MB shared-memory limit failing Halda's disk test; the fixes and 48 tests are in pull request \#47. The app is not counted in \cref{tab:infra-size}.
+We ran it on two MacBooks (Llama-3.1-8B, 16 layers each): an 833-token prompt in 7 chunks went from 25\,s to 14--15\,s with pipelining (1.74$\times$, same output, two runs), below the ceiling of about 1.9$\times$ that the Macs' busy times give (\cref{sec:cost}).
+Those runs found bugs the simulated cluster had missed, such as a restart colliding with the old ring's ports and macOS's 4\,MB shared-memory limit failing Halda's disk test; the fixes and 49 tests are in pull request \#47. The app is not counted in \cref{tab:infra-size}.
 
 \begin{table}[t]
 \centering

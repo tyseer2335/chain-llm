@@ -21,6 +21,8 @@ cd docs/report && tectonic main.tex
 
 Tectonic fetches the LaTeX packages it needs on the first run, and runs BibTeX itself. The PDF is `main.pdf`, which git ignores.
 
+**The submitted PDF is [`final_report.pdf`](final_report.pdf)**, a copy of `main.pdf` committed so it can be read without building. After changing the report, rebuild and copy it over: `cp main.pdf final_report.pdf`.
+
 ## Placeholders
 
 Anything we don't have yet is marked `\todo{...}` and shows in red in the PDF. Before submitting, change `\drafttrue` to `\draftfalse` in `main.tex`: the build then fails on any `\todo` left.
