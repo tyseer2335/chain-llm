@@ -184,7 +184,7 @@ infra/
 pipeline/                       # data pipeline: run logs in S3 -> Postgres tables and views
   profiling/                    # cProfile of the pipeline, before and after
 app/                            # prima control, the desktop app
-.github/workflows/              # CI: image + ring check, infra tests, pipeline tests + coverage, prod deploy
+.github/workflows/              # CI: image + ring check, infra tests, pipeline tests + coverage, app tests + lint, prod deploy
 docs/
   pipelining-design.md          # design, cost model and checks for the engine
   pipelining-implementation-plan.md   # every engine step with its tests and results
@@ -318,7 +318,8 @@ Every suite runs without AWS.
 | **Data pipeline** (100% line and branch coverage) | `cd pipeline && python3 -m unittest discover -s tests`<br/>with coverage: `pip install -r requirements-dev.txt && python3 -m pytest --cov` | ✅ `pipeline.yml`, with the coverage badge and a comment on each PR |
 | **Engine ring check** (3-node ring in Docker) | `./penv local check` | ✅ `image.yml`, on every image build |
 | **Infrastructure** (`./penv`, node scripts, Terraform with mocked AWS) | `infra/tests/test-penv.sh`<br/>`infra/node/tests/test-idle-shutdown.sh`<br/>`infra/node/tests/test-restore.sh`<br/>`terraform -chdir=infra/modules/environment test` (after `init -backend=false`) | ✅ `infra.yml` |
-| **Desktop app** (36 tests, against a simulated cluster) | `cd app && python3 -m unittest discover -s tests` | Not yet |
+| **Desktop app** (36 tests, against a simulated cluster) | `cd app && python3 -m unittest discover -s tests` | ✅ `app.yml` |
+| **Lint** (real errors in our Python: undefined names, unused imports) | `pip install ruff && ruff check --isolated --select F,E9 app pipeline` | ✅ `app.yml` |
 
 Before opening a PR that touches the C++ code, run `./penv local check`. More detail: [pipeline/README.md](pipeline/README.md#tests-and-coverage) and [docs/infra.md](docs/infra.md#testing-the-infrastructure-code).
 
@@ -487,7 +488,7 @@ branch ─► local check ─► your dev env ─► PR + CI ─► merge ─►
 | Low-memory rings | ✅ Measured on prod: 3.07× faster, each device reads its layers once |
 | Rings that fit in memory | ✅ 1.41-1.46× on dev. ⏳ Prod benchmarks on `hetero-4` (prompt lengths, chunk-size sweep) in progress |
 | Infrastructure: node image, Terraform dev and prod, `./penv`, backups and restore | ✅ Built, applied and in use |
-| CI: image + ring check, infra tests, pipeline tests + coverage, manual prod deploy | ✅ |
+| CI: image + ring check, infra tests, pipeline tests + coverage, app tests + lint, manual prod deploy | ✅ |
 | Data pipeline and results database | ✅ 100% test coverage |
 | Desktop app (prima control) | ✅ Built and tested against a simulated cluster. ⏳ First run on physical laptops |
 | Final report | ✅ [docs/report/final_report.pdf](docs/report/final_report.pdf) |
