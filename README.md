@@ -69,7 +69,7 @@ The full design is in [docs/pipelining-design.md](docs/pipelining-design.md), an
 - **Fits in memory (development, `hetero-4` profile, the same profile as production).** 1.41× on a one-pass split and 1.46× on a two-pass split, two runs each. Each device's compute time did not change; the gain is entirely less waiting.
 - **Correctness.** On five laptop rings covering the protocol's edge cases, pipelined output matched the original in 82 of 83 runs. The unmodified system itself differs in about 2 of 60 runs at temperature 0, so the two rates are statistically indistinguishable.
 
-Production benchmarks on `hetero-4` (prompt lengths, chunk-size sweep) are in progress. Everything is written up in the [final report](docs/report/); build the PDF with `cd docs/report && tectonic main.tex`.
+Production benchmarks on `hetero-4` (prompt lengths, chunk-size sweep) are in progress. Everything is written up in the **[final report (PDF)](docs/report/final_report.pdf)**; the LaTeX source is in [docs/report](docs/report/).
 
 ## Try it
 
@@ -490,7 +490,7 @@ branch ─► local check ─► your dev env ─► PR + CI ─► merge ─►
 | CI: image + ring check, infra tests, pipeline tests + coverage, manual prod deploy | ✅ |
 | Data pipeline and results database | ✅ 100% test coverage |
 | Desktop app (prima control) | ✅ Built and tested against a simulated cluster. ⏳ First run on physical laptops |
-| Final report | ⏳ Draft in [docs/report](docs/report/) |
+| Final report | ✅ [docs/report/final_report.pdf](docs/report/final_report.pdf) |
 | Compressed activations | Not started; future work |
 
 ## Documentation
@@ -504,7 +504,7 @@ branch ─► local check ─► your dev env ─► PR + CI ─► merge ─►
 | [pipeline/README.md](pipeline/README.md) | The data pipeline: what it ingests, cleaning rules, tables and views, tests |
 | [app/README.md](app/README.md) | The desktop app: setup on each system, what each laptop needs |
 | [docs/work-plan.md](docs/work-plan.md) | How the work was split into the engine and measurement tracks |
-| [docs/report/](docs/report/) | The final report (LaTeX) |
+| [docs/report/final_report.pdf](docs/report/final_report.pdf) | **The final report** (LaTeX source in [docs/report/](docs/report/)) |
 
 ## Running prima.cpp by hand
 
