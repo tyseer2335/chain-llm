@@ -61,8 +61,9 @@ class Cluster:
         procs = self.ring()
         if not procs:
             return []
-        r0 = next((p for p in procs if p["rank"] == 0), None)
-        n = procs[0]["world"]
+        # the newest ring's rank 0, if an older ring is still running next to it
+        r0 = max((p for p in procs if p["rank"] == 0 and not p["bind_error"]), key=lambda p: p["start"], default=None)
+        n = r0["world"] if r0 else procs[0]["world"]
         layers = LAYERS.get(procs[0]["model"], 32)
         if r0 and r0["window"]:
             return r0["window"]
@@ -72,13 +73,19 @@ class Cluster:
             costs.append(self.device(p["host"])["cost"] if p else 2.0)
         weights = [1 / c for c in costs]
         raw = [w / sum(weights) * layers for w in weights]
-        out = [max(1, int(r)) for r in raw]
-        order = sorted(range(n), key=lambda i: raw[i] - int(raw[i]), reverse=True)
+        # like Halda, a device too slow for even half a layer is left out (rank 0 never is)
+        out = [max(1, int(r)) if (i == 0 or r >= 0.5) else 0 for i, r in enumerate(raw)]
+        order = [i for i in sorted(range(n), key=lambda i: raw[i] - int(raw[i]), reverse=True) if out[i]]
         k = 0
         while sum(out) < layers:
-            out[order[k % n]] += 1
+            out[order[k % len(order)]] += 1
             k += 1
         return out
+
+    @staticmethod
+    def joined(p):
+        """Loaded its layers, or left out by Halda (and exited)."""
+        return "Using window size" in p["log"] or "No layer is assigned to me" in p["log"]
 
     def all_joined(self, world):
         return len([p for p in self.procs.values() if p["world"] == world]) == world
@@ -96,7 +103,12 @@ class Cluster:
                 raise_later = False
             pid = self.next_pid
             self.next_pid += 37
-            self.procs[pid] = dict(pid=pid, host=host, rank=rank, world=world, model=model,
+            # prima.cpp binds 9000+rank and 10000+rank, and rank 0's server 8080
+            ports = {9000 + rank, 10000 + rank} | ({8080} if "llama-server" in command else set())
+            held = ports & ({q for p in self.procs.values() if p["host"] == host and not p["done"] for q in p["ports"]}
+                            | set(dev.get("foreign", {})))
+            self.procs[pid] = dict(pid=pid, host=host, rank=rank, world=world, model=model, ports=ports,
+                                   bind_error=bool(held),
                                    server="llama-server" in command, start=time.time(), log="",
                                    window=[int(x) for x in lw[1].split(",")] if lw else None,
                                    pipelining="PRIMA_PIPELINE=" in command and "PRIMA_PIPELINE='0'" not in command,
@@ -114,6 +126,11 @@ class Cluster:
             for p in list(self.procs.values()):
                 age = (now - p["start"]) * SPEED
                 dev = self.device(p["host"])
+                if p["bind_error"]:
+                    if not p["done"]:
+                        p["log"] += "Error binding/connecting recv socket to endpoint: Address already in use\n"
+                        p["done"] = True
+                    continue
                 if p["missing"]:
                     if "model" not in p["log"]:
                         p["log"] += f"llama_model_load: error loading model: failed to open {p['model']}: No such file or directory\n"
@@ -121,13 +138,17 @@ class Cluster:
                     continue
                 if not p["log"]:
                     p["log"] += f"build: prima.cpp\nmain: llama backend init\nllm_load_print_meta: n_layer          = {LAYERS.get(p['model'], 32)}\n"
-                world_ready = self.all_joined(p["world"])
-                if world_ready and wins and "Using window size" not in p["log"] and age > 20 + 15 * dev["cost"]:
+                world_ready = self.all_joined(p["world"]) and p["rank"] < len(wins)
+                if world_ready and wins and not self.joined(p) and age > 20 + 15 * min(dev["cost"], 3):
                     if p["rank"] == 0 and not p["window"]:
                         p["log"] += self.halda_block(wins)
+                    if wins[p["rank"]] == 0:  # what prima.cpp prints, and exits, when Halda leaves it out
+                        p["log"] += "No layer is assigned to me, exit.\n"
+                        p["done"] = True
+                        continue
                     p["log"] += f"Using window size: {wins[p['rank']]}, GPU layers: 0\n"
                 if p["rank"] == 0 and not p["server"] and "Using window size" in p["log"] and not p["done"]:
-                    everyone = all("Using window size" in q["log"] for q in self.procs.values() if q["world"] == p["world"])
+                    everyone = all(self.joined(q) for q in self.procs.values() if q["world"] == p["world"])
                     if everyone:
                         p.setdefault("prefill_start", now)
                         secs = self.prompt_seconds(p, wins)
@@ -225,10 +246,20 @@ class FakeConnection:
             out = [f"os={dev['os']}", "arch=x86_64", f"distro={dev['distro']}", f"cores={dev['cores']}",
                    f"mem_total_kb={int(dev['total'] * 1024 ** 2)}", f"mem_avail_kb={int(dev['avail'] * 1024 ** 2)}"]
             if dev["prima"]:
-                out += ["prima_cli=1", "prima_server=1"] + (["highs=1"] if dev["highs"] else [])
+                out += ["prima_cli=1"] + (["prima_server=1"] if dev.get("server", True) else []) \
+                       + (["highs=1"] if dev["highs"] else [])
             out += [f"model={f}\t{size}" for f, size in dev["models"].items()]
             out += [f"home=/home/{self.user}", "probe=done"]
             return 0, "\n".join(out) + "\n", ""
+        if "free=done" in command:  # ring.free_ports_command: stop what the app started here before
+            ports = {int(x) for x in re.search(r"for port in ([\d ]+);", command)[1].split()}
+            with c.lock:
+                mine = [p for p in c.procs.values() if p["host"] == host]
+                for p in mine:
+                    c.procs.pop(p["pid"], None)
+            out = [f"freed=pid {p['pid']}" for p in mine if not p["done"]]
+            out += [f"busy={port} {name}" for port, name in sorted(dev.get("foreign", {}).items()) if port in ports]
+            return 0, "\n".join(out + ["free=done"]) + "\n", ""
         if "nohup env" in command and "llama-" in command:
             return 0, f"{c.start(host, command)}\n", ""
         if "nohup sh -c" in command and ".part" in command:  # model download
@@ -302,9 +333,9 @@ class FakeHttp:
         with self.c.lock:
             self.c.step()
             r0 = next((p for p in self.c.procs.values() if p["rank"] == 0 and p["host"] == host and p["server"]), None)
-            if not r0:
+            if not r0 or r0["done"]:
                 return False
-            return all("Using window size" in p["log"] for p in self.c.procs.values() if p["world"] == r0["world"])
+            return all(self.c.joined(p) for p in self.c.procs.values() if p["world"] == r0["world"])
 
     def chat(self, host, port, messages, on_delta, stop_event):
         with self.c.lock:

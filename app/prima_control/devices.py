@@ -53,8 +53,14 @@ echo "probe=done"
 """
 
 
+def as_sh(script):
+    """Run a script with sh, whatever shell the device's SSH uses. A Mac's is zsh, which
+    stops the whole script at a file pattern that matches nothing (an empty models folder)."""
+    return "sh -c " + shlex.quote(script)
+
+
 def probe_command(prima_dir, models_dir):
-    return PROBE.replace("__DIR__", sh_path(prima_dir)).replace("__MODELS__", sh_path(models_dir))
+    return as_sh(PROBE.replace("__DIR__", sh_path(prima_dir)).replace("__MODELS__", sh_path(models_dir)))
 
 
 @dataclass
@@ -75,7 +81,9 @@ class Probe:
 
     @property
     def prima(self):
-        return self.prima_cli and self.prima_server
+        """Can join a ring. Every rank runs llama-cli; llama-server is only needed on rank 0
+        (the chat server), which start_problems checks for the device in that place."""
+        return self.prima_cli
 
 
 def parse_probe(out, err=""):

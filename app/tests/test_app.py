@@ -62,9 +62,18 @@ class ProbeParsing(unittest.TestCase):
         self.assertFalse(p.prima)
         self.assertEqual(p.distro, "macOS 14.6")
 
-    def test_only_one_program_is_not_enough(self):
+    def test_llama_cli_is_enough_to_join_a_ring(self):
         p = parse_probe("os=Linux\nprima_cli=1\nprobe=done\n")
-        self.assertFalse(p.prima)  # llama-server is needed on rank 0, llama-cli on the rest
+        self.assertTrue(p.prima)  # every rank runs llama-cli; only rank 0 needs llama-server
+        self.assertFalse(p.prima_server)
+        self.assertFalse(parse_probe("os=Linux\nprima_server=1\nprobe=done\n").prima)
+
+    def test_probe_runs_with_sh_on_any_device(self):
+        # a Mac's SSH runs zsh, which stops a whole script at a pattern that matches nothing,
+        # so a Mac with no models yet would never finish its check
+        cmd = probe_command("~/prima.cpp", "~/models")
+        self.assertTrue(cmd.startswith("sh -c "))
+        self.assertEqual(shlex.split(cmd)[:2], ["sh", "-c"])
 
     def test_windows_openssh(self):
         p = parse_probe("", "'uname' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n")
@@ -125,9 +134,90 @@ class Commands(unittest.TestCase):
 
     def test_launch_is_detached_and_logged(self):
         cmd = ring.launch_command(self.ring, 1, self.s)
-        self.assertTrue(cmd.startswith('mkdir -p "$HOME/.prima-control" && cd "$HOME/prima.cpp" && nohup env'))
-        self.assertIn('> "$HOME/.prima-control/rank1.log" 2>&1 < /dev/null & echo $!', cmd)
+        # only prima.cpp goes in the background, so $! is its pid and not a subshell's
+        self.assertTrue(cmd.startswith('mkdir -p "$HOME/.prima-control" && cd "$HOME/prima.cpp" || exit 1; nohup env'))
+        self.assertIn('> "$HOME/.prima-control/rank1.log" 2>&1 < /dev/null & '
+                      'echo $! > "$HOME/.prima-control/rank1.pid"; echo $!', cmd)
         self.assertIn('-m "$HOME/models/M.gguf"', cmd)
+
+    def test_the_pid_printed_is_prima_cpps_own(self):
+        # run the launch command's shape with sleep standing in for prima.cpp, in sh and zsh
+        import shutil
+        import subprocess
+        for shell in [s for s in ("sh", "bash", "zsh") if shutil.which(s)]:
+            with self.subTest(shell=shell), tempfile.TemporaryDirectory() as tmp:
+                cmd = (f"mkdir -p {tmp}/state && cd {tmp} || exit 1; "
+                       f"nohup env A=1 sleep 30 > {tmp}/state/log 2>&1 < /dev/null & echo $! > {tmp}/state/pid; echo $!")
+                pid = int(subprocess.run([shell, "-c", cmd], capture_output=True, text=True, timeout=10).stdout.split()[-1])
+                try:
+                    time.sleep(0.5)  # nohup execs env, which execs the program: the same pid throughout
+                    name = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True).stdout
+                    self.assertTrue(name.strip().endswith("sleep"), name)
+                    self.assertEqual(Path(tmp, "state", "pid").read_text().strip(), str(pid))
+                finally:
+                    subprocess.run(["kill", str(pid)])
+
+    def test_free_ports_covers_each_ranks_ports(self):
+        cmd = ring.free_ports_command(0)
+        self.assertTrue(cmd.startswith("sh -c "))
+        self.assertIn("for port in 9000 10000 8080;", cmd)  # rank 0 also frees the chat server's port
+        self.assertIn("for port in 9002 10002;", ring.free_ports_command(2))
+        self.assertIn("for port in 9102 10202;", ring.free_ports_command(2, 9100, 10200))
+        self.assertIn('"$HOME/.prima-control"/rank*.pid', cmd)
+
+    def test_free_ports_answer(self):
+        freed, busy = ring.parse_free_ports("freed=pid 812\nfreed=9000 812\nfreed=10001 901\nbusy=8080 python3\nfree=done\n")
+        self.assertEqual(freed, ["812", "901"])  # one pid can hold several ports
+        self.assertEqual(busy, [("8080", "python3")])
+
+    def test_free_ports_script_stops_only_prima(self):
+        # the real script, on this computer: a fake llama-cli holding a port is stopped,
+        # another program on a port is reported and left running
+        import shutil
+        import socket
+        import subprocess
+        if not (shutil.which("lsof") and shutil.which("cc")):
+            self.skipTest("needs lsof and a C compiler")
+        with tempfile.TemporaryDirectory() as tmp:
+            listen = ("import socket, sys, time; s = socket.socket(); "
+                      "s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); "
+                      "s.bind(('127.0.0.1', int(sys.argv[1]))); s.listen(); time.sleep(60)")
+            # a small program named llama-cli that listens on a port stands in for prima.cpp
+            Path(tmp, "listen.c").write_text(
+                "#include <arpa/inet.h>\n#include <stdlib.h>\n#include <sys/socket.h>\n#include <unistd.h>\n"
+                "int main(int c, char **v) { int s = socket(AF_INET, SOCK_STREAM, 0), on = 1;"
+                " setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);"
+                " struct sockaddr_in a = {0}; a.sin_family = AF_INET; a.sin_port = htons(atoi(v[1]));"
+                " a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);"
+                " if (bind(s, (struct sockaddr *) &a, sizeof a) || listen(s, 1)) return 1; sleep(60); return 0; }\n")
+            fake = Path(tmp, "llama-cli")
+            subprocess.run(["cc", "-o", str(fake), str(Path(tmp, "listen.c"))], check=True, timeout=60)
+            ports = []
+            for _ in range(2):
+                with socket.socket() as s:
+                    s.bind(("127.0.0.1", 0))
+                    ports.append(s.getsockname()[1])
+            prima = subprocess.Popen([str(fake), str(ports[0])])
+            other = subprocess.Popen([sys.executable, "-c", listen, str(ports[1])])
+            try:
+                time.sleep(1)
+                script = ring.FREE_PORTS.replace("__STATE__", tmp).replace("__PORTS__", f"{ports[0]} {ports[1]}")
+                out = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=30).stdout
+                freed, busy = ring.parse_free_ports(out)
+                self.assertEqual(freed, [str(prima.pid)])
+                self.assertEqual([p for p, _ in busy], [str(ports[1])])
+                self.assertIsNotNone(prima.wait(timeout=10))  # stopped
+                self.assertIsNone(other.poll())               # left alone
+            finally:
+                for p in (prima, other):
+                    p.kill()
+
+    def test_log_status_explains_known_errors(self):
+        st = ring.log_status("libc++abi: terminating due to uncaught exception of type std::runtime_error: "
+                             "Engine posixaio and sync not loadable, fio test failed\n")
+        self.assertIn("-t 8", st["error"])
+        self.assertTrue(ring.log_status("...\nNo layer is assigned to me, exit.\n")["left_out"])
+        self.assertFalse(ring.log_status("Using window size: 16, GPU layers: 0\n")["left_out"])
 
     def test_extra_flags_pass_through_but_cannot_inject(self):
         s = ring.RingSettings("M.gguf", extra_args="--data-port 9100 '; rm -rf ~'")
@@ -335,11 +425,20 @@ class Flow(unittest.TestCase):
         self.assertIn("first word after", reply["meta"])
         self.assertIn("demo cluster", reply["text"])
         # benchmark
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        c.bench_dir = Path(tmp.name)
         self.assertTrue(c.run_benchmark("833"))
         self.assertFalse(c.send_chat("hi"))  # chat pauses during a benchmark
         wait(lambda: not c.bench["busy"], 120)
         self.assertEqual(c.bench["msg"], "")
         res = c.snapshot()["bench"]["result"]
+        # rank 0's logs are kept, since restarting the chat server overwrites them on the device
+        saved = next(Path(tmp.name).iterdir())
+        self.assertEqual(sorted(p.name for p in saved.iterdir()),
+                         ["pipelining-off-rank0.log", "pipelining-on-rank0.log", "result.json"])
+        self.assertIn("stage_timing:", (saved / "pipelining-on-rank0.log").read_text())
+        self.assertIn("Logs saved in", res["note"])
         self.assertTrue(res["same"])
         self.assertGreater(c.bench["result"]["off_ms"], c.bench["result"]["on_ms"])
         self.assertAlmostEqual(c.bench["result"]["tokens"], 833, delta=10)  # the demo counts words as tokens
@@ -382,6 +481,92 @@ class Flow(unittest.TestCase):
         self.assertEqual(c.ring["status"], "failed")
         self.assertIn("error loading model", c.ring["error"])
         self.assertEqual(len(c.cluster.procs), 0)  # the app stopped the ranks that did start
+
+    def test_start_while_running_restarts_with_the_new_settings(self):
+        # Start on a running ring used to launch a second one, which failed with "Address
+        # already in use" and left the first one running where the app couldn't stop it
+        self.fix_devices_and_model()
+        c = self.c
+        for d, w in zip(c.ring_devices(), [12, 12, 6, 2]):
+            c.set_window(d.id, w)
+        c.start_ring()
+        wait(lambda: c.ring["status"] in ("running", "failed"), 60)
+        for d in c.ring_devices():
+            c.set_window(d.id, 8)
+        self.assertTrue(c.start_ring())
+        wait(lambda: c.ring["status"] in ("running", "failed"), 60)
+        self.assertEqual(c.ring["status"], "running", c.ring["error"])
+        self.assertEqual([m["window"] for m in c.ring["members"]], [8, 8, 8, 8])
+        self.assertEqual(len(c.cluster.procs), 4)  # the first ring's processes are gone
+        self.assertTrue(any("stopping the running ring first" in line for line in c.log))
+        self.assertEqual(c.snapshot()["startLabel"], "Restart with these settings")
+
+    def test_prima_left_running_from_before_is_stopped_first(self):
+        # from a closed app, a crash, or a ring started by hand: it holds rank 0's ports
+        self.fix_devices_and_model()
+        c = self.c
+        r0 = c.ring_devices()[0]
+        old = c.cluster.start(r0.host, "nohup env ./llama-server -m ~/models/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf "
+                                       "--world 2 --rank 0 -ub 512")
+        c.start_ring()
+        wait(lambda: c.ring["status"] in ("running", "failed"), 60)
+        self.assertEqual(c.ring["status"], "running", c.ring["error"])
+        self.assertNotIn(old, c.cluster.procs)
+        self.assertTrue(any("left running from before" in line for line in c.log))
+
+    def test_a_port_held_by_another_program_is_named(self):
+        self.fix_devices_and_model()
+        c = self.c
+        c.cluster.device(c.ring_devices()[0].host)["foreign"] = {8080: "python3"}
+        c.start_ring()
+        wait(lambda: c.ring["status"] in ("running", "failed"), 60)
+        self.assertEqual(c.ring["status"], "failed")
+        self.assertIn("port 8080 is in use by python3", c.ring["error"])
+        self.assertEqual(len(c.cluster.procs), 0)  # nothing was started
+
+    def test_stop_during_a_benchmark_stops_it_for_good(self):
+        self.fix_devices_and_model()
+        c = self.c
+        c.start_ring()
+        wait(lambda: c.ring["status"] == "running", 60)
+        c.run_benchmark("833")
+        wait(lambda: c.ring["status"] == "benchmark" and c.cluster.procs, 60)
+        self.assertTrue(c.snapshot()["sidebar"]["canStop"])
+        c.stop_ring()
+        wait(lambda: not c.bench["busy"], 60)
+        self.assertEqual(c.bench["msg"], "Benchmark stopped.")
+        time.sleep(1)  # the benchmark used to carry on and restart the chat server after Stop
+        self.assertEqual(c.ring["status"], "stopped")
+        self.assertEqual(len(c.cluster.procs), 0)
+
+    def test_halda_can_leave_a_slow_device_out(self):
+        self.fix_devices_and_model()
+        c = self.c
+        c.set_split_mode("halda")
+        slow = c.ring_devices()[-1]
+        c.cluster.device(slow.host)["cost"] = 100  # too slow for even one layer
+        c.start_ring()
+        wait(lambda: c.ring["status"] in ("running", "failed"), 60)
+        self.assertEqual(c.ring["status"], "running", c.ring["error"])  # not a failure
+        self.assertTrue(c.ring["members"][-1].get("left_out"))
+        self.assertEqual(c.ring["halda"][-1], 0)
+        snap = c.snapshot()
+        self.assertEqual(snap["members"][-1]["status"], "Left out")
+        self.assertIn(f"Halda left out {slow.label}", snap["ringLine"])
+
+    def test_rank0_needs_llama_server_but_workers_dont(self):
+        self.fix_devices_and_model()
+        c = self.c
+        mac = self.by("MacBook Air")
+        c.cluster.device(mac.host)["server"] = False
+        c.check(mac.id)
+        wait(lambda: mac.status not in ("new", "checking"))
+        self.assertEqual(mac.status, "ready")  # still fine as a worker
+        row = next(r for r in c.snapshot()["devices"] if r["label"] == "MacBook Air")
+        self.assertIn("not rank 0", row["prima"])
+        self.assertEqual(c.start_problems(), "")
+        c.move(mac.id, -1)  # now it is rank 0
+        self.assertIn("llama-server", c.start_problems())
 
     def test_benchmark_of_last_prompt_needs_one(self):
         self.fix_devices_and_model()

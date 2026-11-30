@@ -55,8 +55,9 @@ def device_row(c, d):
         "ssh": f"{d.user}@{d.host}" + (f":{d.port}" if d.port != 22 else ""),
         "os": p.distro if p.ok else ("Windows" if p.windows else "-"),
         "spec": f"{p.cores} cores · {gb(p.mem_avail_gb)} of {gb(p.mem_total_gb)} free" if p.ok else "-",
-        "prima": (d.prima_dir + (" · with HiGHS" if p.highs else "")) if d.status == "ready"
-                 else (f"no llama-cli / llama-server in {d.prima_dir}" if d.status == "noprima" else "-"),
+        "prima": (d.prima_dir + (" · with HiGHS" if p.highs else "")
+                  + ("" if p.prima_server else " · no llama-server, so not rank 0")) if d.status == "ready"
+                 else (f"no llama-cli in {d.prima_dir}" if d.status == "noprima" else "-"),
         "models": ", ".join(sorted(p.models)) if p.models else ("none in " + d.models_dir if p.ok else "-"),
         "status": text, "kind": kind, "detail": d.error if d.status == "unreachable" else "",
         "selected": d.id in c.selected and d.status == "ready",
@@ -158,6 +159,8 @@ def setup_screen(c, ring, model):
                         + ("Halda split" if halda else "split " + ", ".join(map(str, windows)))
                         + (f" · pipelining on, chunks of {c.chunk}" if c.pipelining else " · pipelining off"),
         "problem": problem, "canStart": not problem and status not in ("starting", "benchmark"),
+        # Start stops a running ring first, so while one runs the button restarts it
+        "startLabel": "Restart with these settings" if status == "running" else "Start the ring",
     }
 
 
@@ -173,6 +176,9 @@ def member_row(i, m, status):
     for k, text in enumerate(CHECKS[:n]):
         label = text + (f" ({m['window']})" if k == 2 and m["window"] else "")
         checks.append({"text": label, "state": "done" if stage > k else ("now" if stage == k else "todo")})
+    if m.get("left_out"):  # Halda gave it no layers; the ring runs without it
+        checks = checks[:2] + [{"text": "left out by Halda (no layers)", "state": "todo"}]
+        return {"rank": i, "label": m["label"], "checks": checks, "error": "", "status": "Left out"}
     ready = stage >= n
     return {"rank": i, "label": m["label"], "checks": checks, "error": m["error"],
             "status": "Ready" if ready else (m["error"] and "Failed" or CHECKS[min(stage, n - 1)] + "...")}
@@ -183,9 +189,12 @@ def ring_screen(c, ring, model):
     status = rs["status"]
     member_rows = [member_row(i, m, status) for i, m in enumerate(rs["members"])]
     joined = sum(1 for r in member_rows if r["status"] == "Ready")
+    left_out = [r["label"] for r in member_rows if r["status"] == "Left out"]
     lines = {"idle": "Nothing is running yet.",
              "starting": f"Starting prima.cpp on {len(member_rows)} devices over SSH. {joined} of {len(member_rows)} ready.",
-             "running": f"{rs['settings'].model_file if rs['settings'] else ''} on {len(member_rows)} devices. Every device has joined.",
+             "running": f"{rs['settings'].model_file if rs['settings'] else ''} on {len(member_rows) - len(left_out)} devices. "
+                        + (f"Halda left out {', '.join(left_out)} (it gave it no layers)." if left_out
+                           else "Every device has joined."),
              "stopped": "Stopped. Start it again with the same settings.",
              "failed": rs["error"], "benchmark": c.bench["line"]}
     settings = rs["settings"] or c.settings()
@@ -204,7 +213,7 @@ def ring_screen(c, ring, model):
                     "title": TITLES.get(status, status),
                     "line1": f"{model.label} · {len(rs['members']) or len(ring)} devices",
                     "line2": split + (" · pipelining on" if settings.pipelining else " · pipelining off"),
-                    "canStop": status in ("running", "starting"), "canRestart": status in ("stopped", "failed")},
+                    "canStop": status in ("running", "starting", "benchmark"), "canRestart": status in ("stopped", "failed")},
     }
 
 
@@ -252,7 +261,8 @@ def bench_result(res):
         "onPct": round(res["on_ms"] / res["off_ms"] * 100, 1) if res["off_ms"] else 100,
         "same": res["same"],
         "note": f"{res['tokens']:,} tokens" + (f" in {res['chunks']} chunks" if res.get("chunks") else "")
-                + f" on {len(res['charts'][0]['rows'])} devices. Times are prima.cpp's prompt eval time from rank 0's perf report.",
+                + f" on {len(res['charts'][0]['rows'])} devices. Times are prima.cpp's prompt eval time from rank 0's perf report."
+                + (f" Logs saved in {res['saved']}." if res.get("saved") else ""),
         "charts": charts if res["has_stages"] else [],
     }
 

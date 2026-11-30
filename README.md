@@ -318,7 +318,7 @@ Every suite runs without AWS.
 | **Data pipeline** (100% line and branch coverage) | `cd pipeline && python3 -m unittest discover -s tests`<br/>with coverage: `pip install -r requirements-dev.txt && python3 -m pytest --cov` | ✅ `pipeline.yml`, with the coverage badge and a comment on each PR |
 | **Engine ring check** (3-node ring in Docker) | `./penv local check` | ✅ `image.yml`, on every image build |
 | **Infrastructure** (`./penv`, node scripts, Terraform with mocked AWS) | `infra/tests/test-penv.sh`<br/>`infra/node/tests/test-idle-shutdown.sh`<br/>`infra/node/tests/test-restore.sh`<br/>`terraform -chdir=infra/modules/environment test` (after `init -backend=false`) | ✅ `infra.yml` |
-| **Desktop app** (36 tests, against a simulated cluster) | `cd app && python3 -m unittest discover -s tests` | ✅ `app.yml` |
+| **Desktop app** (49 tests, against a simulated cluster) | `python3 -m pip install paramiko httpx`, then<br/>`cd app && python3 -m unittest discover -s tests` | ✅ `app.yml` |
 | **Lint** (real errors in our Python: undefined names, unused imports) | `pip install ruff && ruff check --isolated --select F,E9 app pipeline` | ✅ `app.yml` |
 
 Before opening a PR that touches the C++ code, run `./penv local check`. More detail: [pipeline/README.md](pipeline/README.md#tests-and-coverage) and [docs/infra.md](docs/infra.md#testing-the-infrastructure-code).
