@@ -490,7 +490,7 @@ branch ─► local check ─► your dev env ─► PR + CI ─► merge ─►
 | Infrastructure: node image, Terraform dev and prod, `./penv`, backups and restore | ✅ Built, applied and in use |
 | CI: image + ring check, infra tests, pipeline tests + coverage, app tests + lint, manual prod deploy | ✅ |
 | Data pipeline and results database | ✅ 100% test coverage |
-| Desktop app (prima control) | ✅ Built and tested against a simulated cluster. ⏳ First run on physical laptops |
+| Desktop app (prima control) | ✅ Built, tested against a simulated cluster, and run on two Macs (1.74× on an 833-token prompt); fixes from that run in #47 |
 | Final report | ✅ [docs/report/final_report.pdf](docs/report/final_report.pdf) |
 | Compressed activations | Not started; future work |
 
