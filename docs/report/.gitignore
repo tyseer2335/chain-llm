@@ -4,3 +4,7 @@ main.pdf
 *.bbl
 *.blg
 *.out
+# latexmk bookkeeping
+*.fdb_latexmk
+*.fls
+*.synctex.gz
