@@ -133,7 +133,11 @@ def setup_screen(c, ring, model):
     members = c.members(ring)
     settings = c.settings()
     commands = []
+    extra_problem = ring_lib.extra_args_problem(c.extra_args)
     for i, d in enumerate(ring):
+        if extra_problem:  # the commands can't be built until the flags can be split
+            commands = [extra_problem]
+            break
         ssh = f"ssh {d.user}@{d.host}" + (f" -p {d.port}" if d.port != 22 else "")
         commands.append(f"# rank {i}, {d.label}\n{ssh}\n" + ring_lib.display_command(members, i, settings))
     problem = c.start_problems()

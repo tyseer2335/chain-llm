@@ -350,6 +350,8 @@ class Controller:
         model = self.current_model()
         if not ring:
             return "No devices selected."
+        if problem := ring_lib.extra_args_problem(self.extra_args):
+            return problem
         missing = [d.label for d in ring if model.file not in d.probe.models]
         if missing:
             return f"{model.label} is missing on {', '.join(missing)}."
