@@ -64,6 +64,16 @@ def rank_args(ring, i, s, mode="server", n_predict=16, prompt_file=None):
     return program, args
 
 
+def extra_args_problem(text):
+    """Why the "extra prima.cpp flags" text can't be split into flags (e.g. an unclosed
+    quote), or "" when it can. rank_args would raise on such text."""
+    try:
+        shlex.split(text or "")
+    except ValueError as e:
+        return f"Extra prima.cpp flags: {e} (check your quotes)."
+    return ""
+
+
 def rank_env(i, s, stage_timing=False):
     env = {}
     if i == 0 and s.pipelining:
