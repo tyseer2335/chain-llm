@@ -6,7 +6,7 @@ So we built a simulated home cluster that anyone on the team can rebuild, and th
 
 \paragraph{Simulated home devices.}
 Each ring node is an EC2 instance running one container image, \code{prima-node}, built once per code version~\citep{merkel2014docker}.
-A \emph{profile} gives each node a memory limit (swap off, page cache counted, so low limits force weights to stream from disk), a CPU limit, a disk read limit, and a delay and bandwidth cap on ring traffic only, via \code{tc}/NetEm~\citep{hemminger2005netem}.
+A \emph{profile} gives each node a memory limit~\citep{cgroupsv2} (swap off, page cache counted, so low limits force weights to stream from disk), a CPU limit, a disk read limit, and a delay and bandwidth cap on ring traffic only, via \code{tc}/NetEm~\citep{hemminger2005netem}.
 Our default, \code{hetero-4}, models prima.cpp's home cluster: a ``desktop'' (6\,GB, 2 CPUs, 400\,MB/s), two ``laptops'' (5 and 3\,GB, 2 CPUs, 250 and 200\,MB/s) and a ``phone'' (1\,GB, 1 CPU, 125\,MB/s), on links of 3--7\,ms and 320--610\,Mbit/s from that paper's Wi-Fi measurements.
 \code{lowmem} gives the same nodes 0.75--1.5\,GB.
 The cheap instance types throttle sustained CPU, one reason we repeat runs.
@@ -27,7 +27,7 @@ One tool, \code{./penv}, wraps it all.
 
 \paragraph{CI.}
 Every push builds the image and runs a real three-node ring in Docker, checking every node did its share.
-Other jobs lint all shell scripts, check and validate Terraform, test \code{./penv}, and run the pipeline's 118 Python unit tests and shell tests against real log fixtures.
+Other jobs lint all shell scripts, check and validate Terraform, test \code{./penv}, and run the pipeline's 145 Python unit tests and shell tests against real log fixtures.
 Pull requests show the planned production changes; production changes only by a manual deploy.
 The unit tests cover every line and branch of the pipeline's Python code; CI measures this with pytest-cov, fails below 100\%, and shows it as a badge in the README.
 
@@ -45,7 +45,8 @@ Prompts come from synthetic, ShareGPT and LongBench sets, 128 to 16K tokens.
 \paragraph{Running a ring of real laptops.}
 The cluster is for measurement; for a household we added \emph{prima control} (pull request \#40), a desktop app for macOS, Windows and Linux that replaces typing a command on every device.
 It reaches each laptop over SSH with the user's keys, checks for prima.cpp and the model, copies the model where it is missing, starts the ring with the same flags as our node scripts, and offers chat through rank~0's server and an off-versus-on benchmark parsed by the results pipeline.
-It is tested against a simulated cluster (36 tests) but not yet on physical laptops, and is not counted in \cref{tab:infra-size}.
+We ran it on two MacBooks over a phone hotspot (Llama-3.1-8B, 16 layers each): an 833-token prompt in 7 chunks went from 25\,s to 14--15\,s with pipelining (1.74$\times$, same output) in two runs, under the ceiling of about 1.9$\times$ that the Macs' busy times (about 13 and 11--12\,s) give (\cref{sec:cost}).
+Those runs found bugs its simulated cluster had missed, such as a restart colliding with the old ring's ports and macOS's 4\,MB shared-memory limit failing Halda's disk test; the fixes and 48 tests are in pull request \#47. The app is not counted in \cref{tab:infra-size}.
 
 \begin{table}[t]
 \centering
@@ -58,8 +59,8 @@ Terraform & Bootstrap, environment and cluster modules, profiles & 39 & 2,054 \\
 Node scripts & Ring start-up, limits, network shaping, cold cache, idle shutdown, backups & 16 & 614 \\
 Local sandbox & Laptop ring, CI ring check, low-memory test & 5 & 681 \\
 \code{./penv} & One command for every environment, and its tests & 2 & 1,193 \\
-Data pipeline & Parser, ingest, stage summary, SQL schema and views & 13 & 1,653 \\
-Pipeline tests & Unit, load and run tests, log fixtures & 32 & 3,379 \\
+Data pipeline & Parser, ingest, stage summary, SQL schema and views & 13 & 1,924 \\
+Pipeline tests & Unit, load and run tests, log fixtures & 33 & 3,937 \\
 Profiling & cProfile script for five pipeline functions, before/after profiles, analysis & 14 & 794 \\
 CI and image & Four workflows, Dockerfile & 5 & 468 \\
 Design docs & Infrastructure and pipelining design and plans & 9 & 1,750 \\
@@ -67,6 +68,6 @@ Design docs & Infrastructure and pipelining design and plans & 9 & 1,750 \\
 Engine & \code{src/llama.cpp} (\cref{tab:steps}) & 1 & 1,079 \\
 \bottomrule
 \end{tabular}
-\caption{Lines we added since the fork, by component, excluding this report (149 files, about 14,400 lines including READMEs).}
+\caption{Lines we added since the fork, by component, excluding this report (150 files, about 15,300 lines including READMEs).}
 \label{tab:infra-size}
 \end{table}

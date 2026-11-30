@@ -19,12 +19,12 @@ TeraPipe~\citep{li2021terapipe} pipelines token slices of one training sequence 
 Orca~\citep{yu2022orca} and vLLM~\citep{kwon2023vllm} schedule and store requests at fine grain; DistServe~\citep{zhong2024distserve} and Splitwise~\citep{patel2024splitwise} run prefill and decode on separate machines.
 Sarathi~\citep{agrawal2023sarathi,agrawal2024sarathiserve} introduced chunked prefill to mix one request's prompt with others' decodes; we use the same split to overlap devices within one request.
 Context parallelism~\citep{yang2025contextparallel} and Ring Attention~\citep{liu2024ringattention} split the sequence and pass keys and values around a ring, which needs every device to hold all layers; we split layers.
-VPP~\citep{shi2026vpp} and SGLang~\citep{lmsys2026sglangpp} now ship chunked pipeline prefill in data-center engines; we bring it to a few slow devices on Wi-Fi.
+Chunked pipeline prefill has reached data-center engines: VPP~\citep{shi2026vpp} refines it on NPUs, and SGLang~\citep{lmsys2026sglangpp} ships it; we bring it to a few slow devices on Wi-Fi.
 
 \paragraph{Models larger than memory.}
 FlexGen~\citep{sheng2023flexgen} offloads weights and KV cache to CPU and disk, LLM in a flash~\citep{alizadeh2024flash} reads weights from flash, and PowerInfer~\citep{song2024powerinfer} splits work between a consumer GPU and CPU; round order addresses the same constraint for a ring.
 
 \paragraph{Compressing activations.}
 AQ-SGD~\citep{wang2022aqsgd} quantizes activations between pipeline stages for training; \citet{bian2024compress} find this helps only in some settings and hurts accuracy in early layers.
-For tensor-parallel inference, \citet{hansenpalmus2024tpcomp} and \citet{dong2024lowbit} compress traffic 3.5--4.5$\times$ for up to 2$\times$ lower TTFT, and LLM.int8()~\citep{dettmers2022llmint8} and SmoothQuant~\citep{xiao2023smoothquant} show why 8-bit activations need care.
+For tensor-parallel inference, \citet{hansenpalmus2024tpcomp} compress traffic 3.5--4.5$\times$ for up to 2$\times$ lower TTFT, and \citet{dong2024lowbit} cut it from 16 to about 4.2 bits per value; LLM.int8()~\citep{dettmers2022llmint8} and SmoothQuant~\citep{xiao2023smoothquant} show why 8-bit activations need care.
 We found little on pipeline-parallel inference over home Wi-Fi, and leave it as future work.

@@ -16,7 +16,7 @@ We present \emph{prima-batched}, which pipelines the prompt through the ring. Ou
   \item \textbf{Per-chunk KV cache state} (\cref{sec:kvstate}). Overlapping chunks silently corrupts llama.cpp's KV cache; a per-device chunk table fixes it and keeps the output bit-for-bit identical.
   \item \textbf{A protocol with no scheduler on the workers} (\cref{sec:protocol}): tagged messages and a send rule on the master only.
   \item \textbf{A cost model} (\cref{sec:cost}) bounding the speedup by total over bottleneck device time.
-  \item \textbf{Infrastructure} (\cref{sec:infra}) for repeatable measurement on simulated home hardware, including ring-wide stage timing: about 12,600 of the 14,400 lines we wrote.
+  \item \textbf{Infrastructure} (\cref{sec:infra}) for repeatable measurement on simulated home hardware, including ring-wide stage timing: about 13,400 of the 15,300 lines we wrote.
   \item \textbf{An evaluation} (\cref{sec:experiments}): 3.07$\times$ faster prompts when the model does not fit in memory, and 1.41--1.46$\times$ when it does, on a prompt of only two chunks, with identical output.
 \end{itemize}
 
