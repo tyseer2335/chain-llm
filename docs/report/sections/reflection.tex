@@ -16,7 +16,7 @@ We were also surprised that Halda, prima.cpp's scheduler, put all 32 layers on r
 \paragraph{What did not work.}
 Timing on one laptop: devices sharing a processor slowed each other by about 1.45$\times$, so laptop speedups only show direction, and we moved timing to separate machines.
 Our first send-ahead version had no per-chunk state, and its output was silently wrong while every device reported success; we found it only by comparing generated text, then made it fail loudly by tagging every message.
-The prototype's one-round check counted rank~0's sub-graphs instead of the whole ring's layers, which misjudged rings like $(2,6,2)$; tracing edge-case rings by hand found it, and that ring is now in the regression suite.
+The prototype's one-round check counted rank~0's sub-graphs instead of the whole ring's layers, which misjudged rings like $(2,6,2)$; tracing edge-case rings by hand found it, and that ring is now one of the five in our correctness tests (\cref{sec:correct}).
 Our first container memory limits did not hold, because weights cached by one container were not charged to another, until each rank read its own copy of the model.
 
 \paragraph{Connection to the course.}

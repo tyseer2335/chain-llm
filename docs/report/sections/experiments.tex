@@ -48,8 +48,37 @@ Prompt time & 400.2\,s & 130.3\,s & \multicolumn{2}{c}{\textbf{3.07$\times$}} \\
 \label{tab:lowmem}
 \end{table}
 
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=0.031cm, y=0.62cm, font=\scriptsize]
+  % compute / waiting per device, means of three runs (\cref{tab:lowmem})
+  \foreach \row/\name/\offc/\offw/\onc/\onw in {
+      0/0 desktop/61.0/339.1/62.6/67.6,
+      1/1 laptop 1/84.2/304.5/65.3/34.7,
+      2/2 laptop 2/95.6/296.2/75.4/26.9,
+      3/3 phone/150.7/246.0/120.8/6.2} {
+    \pgfmathsetmacro{\y}{-1.25*\row}
+    \node[anchor=east] at (-24, \y-0.03) {rank \name};
+    \node[anchor=east, gray!60!black] at (-3, \y+0.17) {off};
+    \node[anchor=east, gray!60!black] at (-3, \y-0.23) {on};
+    \fill[blue!55] (0, \y) rectangle (\offc, \y+0.34);
+    \fill[gray!22] (\offc, \y) rectangle ({\offc+\offw}, \y+0.34);
+    \fill[blue!55] (0, \y-0.4) rectangle (\onc, \y-0.06);
+    \fill[gray!22] (\onc, \y-0.4) rectangle ({\onc+\onw}, \y-0.06);
+  }
+  \draw[dashed, gray] (400.2, -4.3) -- (400.2, 0.55) node[above, black] {400\,s, off};
+  \draw[dashed, orange!80!black] (130.3, -4.3) -- (130.3, 0.55) node[above, black] {130\,s, on};
+  \draw[->] (0, -4.3) -- (420, -4.3);
+  \foreach \t in {0, 100, 200, 300} { \draw (\t, -4.3) -- (\t, -4.4) node[below] {\t}; }
+  \fill[blue!55] (200, 0.75) rectangle (212, 1.05); \node[anchor=west] at (214, 0.9) {compute};
+  \fill[gray!22] (270, 0.75) rectangle (282, 1.05); \node[anchor=west] at (284, 0.9) {waiting};
+\end{tikzpicture}
+\caption{Where each device's prompt time went on prod \code{lowmem} (seconds, means of three runs, from stage timing; data of \cref{tab:lowmem}). Sequentially every device waits most of the 400\,s; pipelined, waiting all but disappears and the phone, the slowest device, is busy for 121 of the 130\,s.}
+\label{fig:lowmem}
+\end{figure}
+
 \paragraph{Pipelining is 3.07$\times$ faster, because devices stop re-reading their layers.}
-Prompt time fell from 400.2\,s to 130.3\,s (\cref{tab:lowmem}).
+Prompt time fell from 400.2\,s to 130.3\,s (\cref{tab:lowmem,fig:lowmem}).
 Each worker read its 8 layers once per prompt (about 1\,GB) instead of 5 to 8 times over the 8 chunks; rank~0's layers fit in 1.5\,GB, so it read them once either way.
 Sequentially every device waited 246--339\,s; pipelined, the phone, the slowest device, was busy for 121 of the 130\,s, so the ring ran at its bottleneck.
 Workers also computed less (84 to 65\,s on rank~1), because waiting for a page fault inside a layer counts as compute.
