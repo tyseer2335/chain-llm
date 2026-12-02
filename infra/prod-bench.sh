@@ -127,7 +127,11 @@ EOF
 finish() {
     [[ -n "${DRY_RUN:-}" ]] && return
     read -r -p "Stop prod now to save credits (./penv prod-stop)? [Y/n] " ok
-    [[ "$ok" == [nN]* ]] && echo "Prod is still running (~\$7.70/day). Stop it with ./penv prod-stop." || ./penv prod-stop
+    if [[ "$ok" == [nN]* ]]; then
+        echo "Prod is still running (~\$7.70/day). Stop it with ./penv prod-stop."
+    else
+        ./penv prod-stop
+    fi
 }
 
 case "${1:-}" in
