@@ -1,5 +1,9 @@
 *.o
 *.a
+# Docker matches *.o in the top folder only; these keep objects from a native (e.g. macOS)
+# build in common/, ggml/src/ or src/ out of the image, where the linker would reject them
+**/*.o
+**/*.a
 .cache/
 # Do not ignore .git directory, otherwise the reported build number will always be 0
 .github/
