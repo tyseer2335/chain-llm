@@ -317,6 +317,7 @@ Every suite runs without AWS.
 |---|---|---|
 | **Data pipeline** (100% line and branch coverage) | `cd pipeline && python3 -m unittest discover -s tests`<br/>with coverage: `pip install -r requirements-dev.txt && python3 -m pytest --cov` | ✅ `pipeline.yml`, with the coverage badge and a comment on each PR |
 | **Engine ring check** (3-node ring in Docker) | `./penv local check` | ✅ `image.yml`, on every image build |
+| **Engine correctness** (same text with pipelining off and on, on 5 ring shapes, with the scramble hook) | `infra/local/correctness-test.sh` (about 3 minutes; needs `./penv local models add llama3.2-1b`) | Run by hand: too slow for every push |
 | **Infrastructure** (`./penv`, node scripts, Terraform with mocked AWS) | `infra/tests/test-penv.sh`<br/>`infra/node/tests/test-idle-shutdown.sh`<br/>`infra/node/tests/test-restore.sh`<br/>`terraform -chdir=infra/modules/environment test` (after `init -backend=false`) | ✅ `infra.yml` |
 | **Desktop app** (49 tests, against a simulated cluster) | `python3 -m pip install paramiko httpx`, then<br/>`cd app && python3 -m unittest discover -s tests` | ✅ `app.yml` |
 | **Lint** (real errors in our Python: undefined names, unused imports) | `pip install ruff && ruff check --isolated --select F,E9 app pipeline` | ✅ `app.yml` |
@@ -331,6 +332,7 @@ Each run stores its log in the environment's results bucket and its numbers in P
 |---|---|
 | **3.07× on low memory** (prod, `lowmem`) | Bring prod up with `PROFILE=lowmem`, load `llama3.1-8b`, then run the same prompt off and on:<br/>`./penv bench ENV=prod PROMPT_SET=synthetic/v1 LENGTHS=1024 REPEAT=1 N_PREDICT=8 LAYER_WINDOW=2,2,2,2 UBATCH=128 COLD=1 STAGE_TIMING=1 PIPELINE_PROMPT=0` (then `PIPELINE_PROMPT=1`) |
 | **1.41-1.46× in memory** (`hetero-4`) | Llama-3.1-8B with `LAYER_WINDOW=12,12,6,2` (one pass) or `6,6,3,1` (two passes), `PIPELINE_PROMPT=0` then `1`, on `./penv run` or `./penv bench`. The original runs used an 833-token prompt in two chunks of up to 512 |
+| **Same output, off vs. on** (laptop; the report's correctness runs) | `infra/local/correctness-test.sh`: the five test rings, pipelining off then on, greedy with a fixed seed and the scramble hook on every rank; prints each pair's output fingerprint. `RUNS=3` repeats each pair, `UBATCH=256` and `DEPTH=1` vary chunk size and depth. Settings are at the top of the script |
 | **Disk reads vs. memory** (laptop) | `PIPE=0 RAM=280m infra/local/lowmem-test.sh`, then `PIPE=1`; vary `RAM=` (220m-1g). Settings are at the top of the script |
 | **Per-device timing** for any run | add `STAGE_TIMING=1`, then `cd pipeline && python3 -m prima_pipeline stages <rank0.log>` (see [pipeline/README.md](pipeline/README.md)) |
 | **Pipeline profiling** | `cd pipeline && python3 profiling/profile_pipeline.py --label after` (see [pipeline/profiling/README.md](pipeline/profiling/README.md)) |
