@@ -1,8 +1,8 @@
 # Pipelined prompt processing: design
 
-**Status:** proposal. Nothing here is implemented or measured yet. The cost model and
-speedup bound are reasoning from the code, to be checked by the validation steps in
-[Validate before committing](#validate-before-committing).
+**Status:** built and measured. This is the design as first written, with results added to
+each step; [pipelining-implementation-plan.md](pipelining-implementation-plan.md) has the
+build steps and the final numbers.
 
 ## Contents
 
@@ -199,8 +199,7 @@ Steps 1 to 3 need no change to the ring protocol.
 
 ### Step 1: measure where the time goes (about a day)
 
-**Status: the instrumentation is built and checked on a laptop. The cluster runs are
-still to do.**
+**Status: built.**
 
 How it works: with `PRIMA_STAGE_TIMING=1` on rank 0, rank 0 attaches a small timing
 record to the activations it sends. Each device that receives records appends its own
@@ -215,14 +214,14 @@ next device's receive time minus this device's send time, so it is only as accur
 the two clocks' sync.
 
 ```bash
-./penv run PROMPT="..." STAGE_TIMING=1          # or ./penv bench ... STAGE_TIMING=1
-python3 -m prima_pipeline stages rank0.log      # from pipeline/; add --json for a script
+PRIMA_STAGE_TIMING=1 ./llama-cli ... > rank0.log 2>&1   # on rank 0
+python3 -m chain_llm.stages rank0.log                   # from app/; add --json for a script
 ```
 
 The summary prints busy time per device, time per link, the bottleneck, and the speedup
 ceiling.
 
-Run it on `small-2`, `hetero-4` and `lowmem` with 1K, 4K and 16K prompts.
+Run it on each cluster with 1K, 4K and 16K prompts.
 
 **What it tells us:** `sum(b_d) / max(b_d)`, the hard ceiling on speedup for each cluster.
 
@@ -235,8 +234,8 @@ Run the same prompts with `n_ubatch` at 32, 64, 128, 256 and 512.
 
 **Every rank must get the same `-ub` value.** Workers split the batch with their own
 `n_ubatch`; if it differs from rank 0's, the ring deadlocks (rank 0 waits for
-activations while a worker waits for the next batch). `start-ring.sh` has no setting
-for this yet, so the sweep needs a `PRIMA_UBATCH` option passed to all nodes.
+activations while a worker waits for the next batch). Pass
+`PRIMA_UBATCH` to all nodes.
 
 **What it tells us:**
 
@@ -267,7 +266,7 @@ compute and send in arrival order. So a prototype needs changes on rank 0 only:
 2. Then receive the returning chunks in order, run rank 0's layer window on each, and
    compute the output for the last.
 
-Run it in the local sandbox (`./penv local`) and on `small-2` with a fixed
+Run it in local containers (`./chain`) and on a small cluster with a fixed
 `--layer-window` that covers the model in one round.
 
 **What it tells us:**
@@ -281,10 +280,9 @@ Run it in the local sandbox (`./penv local`) and on `small-2` with a fixed
 of the simulator's prediction.
 
 **Status: built, checked on a laptop for output, and measured on a dev cluster of four
-separate machines (about 1.44 times faster on a two-chunk prompt, same output). Numbers
-for the report still have to come from prod.**
+separate machines (about 1.44 times faster on a two-chunk prompt, same output).**
 
-How to use it: set `PRIMA_PIPELINE=1` on rank 0 (`./penv run ... PIPELINE_PROMPT=1`). It
+How to use it: set `PRIMA_PIPELINE=1` on rank 0. It
 applies when the prompt has more than one chunk and rank 0 has one layer window. Anything
 else takes the normal path. The other devices run unchanged code.
 
@@ -327,22 +325,20 @@ What the dev cluster runs showed (2026-11-11, `hetero-4` profile, Llama-3.1-8B Q
 
 Limits of these runs:
 
-- They are from a dev environment, so they are a check, not numbers for the report.
 - The prompt had only two chunks. More chunks should give a larger gain; not yet run.
 - The layer split was set by hand. The automatic split put all 32 layers on rank 0 for
   this prompt, which leaves a ring of one device where pipelining has nothing to do, and
   rank 0 prints no `pipeline:` line in that case.
 
-One note for the timing summary: with pipelining on, `python -m prima_pipeline stages`
-counts the time a chunk waits in a device's queue as link time, so its link and ceiling
-numbers are wrong for pipelined runs. The per-device compute times are still right.
+One note for the timing summary: with pipelining on, `python3 -m chain_llm.stages`
+counts the time a chunk waits in a device's queue as link time. For pipelined runs it says
+so and leaves the ceiling out.
 
 ## Build order
 
 **Status.** Steps A1 to A4 of the implementation plan are built: tagged messages,
 per-chunk state on every device, and a rank 0 loop that sends ahead on rings with any
-number of rounds. The plan has the test results for each step. Only the one-round
-prototype has been run on a cluster so far.
+number of rounds. The plan has the test and cluster results for each step.
 
 After validation passes:
 

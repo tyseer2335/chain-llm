@@ -1,0 +1,83 @@
+# Build the node image and run the 3-node ring check against it. Nothing is published.
+name: ring-check
+
+on:
+  push:
+    paths:
+      - "src/**"
+      - "common/**"
+      - "ggml/**"
+      - "include/**"
+      - "examples/main/**"
+      - "tools/**"
+      - "Makefile"
+      - "chain"
+      - "local/**"
+      - ".devops/chain-node.Dockerfile"
+      - ".dockerignore"
+      - ".github/workflows/ring-check.yml"
+  pull_request:
+    paths:
+      - "src/**"
+      - "common/**"
+      - "ggml/**"
+      - "include/**"
+      - "examples/main/**"
+      - "tools/**"
+      - "Makefile"
+      - "chain"
+      - "local/**"
+      - ".devops/chain-node.Dockerfile"
+      - ".dockerignore"
+      - ".github/workflows/ring-check.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ring-check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  TEST_MODEL_URL: https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf
+  TEST_MODEL: download/qwen2.5-0.5b-instruct-q4_k_m.gguf
+
+jobs:
+  ring-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: shellcheck
+        run: shellcheck -x chain local/*.sh local/node/*.sh
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: .devops/chain-node.Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: chain-node:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Cache test model
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.TEST_MODEL }}
+          key: test-model-${{ env.TEST_MODEL_URL }}
+
+      - name: Download test model
+        run: |
+          if [[ ! -f "$TEST_MODEL" ]]; then
+            mkdir -p "$(dirname "$TEST_MODEL")"
+            curl -fsSL -o "$TEST_MODEL" "$TEST_MODEL_URL"
+          fi
+
+      - name: 3-node ring check
+        run: local/ring-check.sh chain-node:ci "$TEST_MODEL"

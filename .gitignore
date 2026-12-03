@@ -41,8 +41,6 @@ lcov-report/
 .coverage.*
 htmlcov/
 coverage.xml
-# the profiler's output check (pipeline/profiling); large and machine-specific
-pipeline/profiling/results/*/outputs.json
 
 # Build Artifacts
 
@@ -147,5 +145,5 @@ poetry.toml
 # fio
 fio_test*
 *.fio
-# Data pipeline test fixtures: real-format prima.cpp logs
-!pipeline/tests/fixtures/**/*.log
+# Log reader test fixtures: real-format prima.cpp logs
+!app/tests/fixtures/*.log

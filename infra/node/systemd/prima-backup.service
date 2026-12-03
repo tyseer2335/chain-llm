@@ -1,8 +1,0 @@
-[Unit]
-Description=Back up prima prod database and results to the backup bucket
-After=docker.service
-Requires=docker.service
-
-[Service]
-Type=oneshot
-ExecStart=/opt/prima/node/backup.sh

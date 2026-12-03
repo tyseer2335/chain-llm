@@ -1,9 +1,0 @@
-**/.terraform/
-*.tfstate
-*.tfstate.*
-*.tfplan
-# Module lock files are not used; root configs (bootstrap, envs/*) commit theirs
-modules/**/.terraform.lock.hcl
-penv.local.conf
-bootstrap/terraform.tfstate*
-bootstrap/backend.tf

@@ -23,10 +23,8 @@ arm_neon.h
 compile_commands.json
 Dockerfile
 
-# prima-node image
+# chain-node image
 download/
 *.gguf
 docs/
-infra/*
-!infra/node/
-pipeline/tests/
+app/

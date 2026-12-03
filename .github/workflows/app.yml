@@ -1,9 +1,8 @@
-# Checks for the desktop app (app/) and a lint pass over our Python, offline:
-#   - app tests: the whole flow against the simulated cluster (app/prima_control/demo.py).
-#     The app imports the pipeline's log parsers, so pipeline changes run them too. The
-#     window library (pywebview) is not needed for the tests, so only the SSH and HTTP
+# Checks for the desktop app (app/) and a lint pass over it, offline:
+#   - app tests: the whole flow against the simulated cluster (app/chain_llm/demo.py).
+#     The window library (pywebview) is not needed for the tests, so only the SSH and HTTP
 #     libraries are installed.
-#   - lint: ruff on app/ and pipeline/, real errors only (undefined names, unused imports
+#   - lint: ruff on app/, real errors only (undefined names, unused imports
 #     and variables, syntax), not style; the repo's root ruff config is upstream llama.cpp's.
 name: app
 
@@ -11,12 +10,10 @@ on:
   push:
     paths:
       - "app/**"
-      - "pipeline/**"
       - ".github/workflows/app.yml"
   pull_request:
     paths:
       - "app/**"
-      - "pipeline/**"
       - ".github/workflows/app.yml"
   workflow_dispatch:
 
@@ -47,4 +44,4 @@ jobs:
       - name: Install ruff
         run: python3 -m pip install ruff==0.17.6
       - name: Lint (errors only)
-        run: python3 -m ruff check --isolated --select F,E9 app pipeline
+        run: python3 -m ruff check --isolated --select F,E9 app

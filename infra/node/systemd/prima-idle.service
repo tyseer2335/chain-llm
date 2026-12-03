@@ -1,7 +1,0 @@
-[Unit]
-Description=Power off this prima dev node when idle
-
-[Service]
-Type=oneshot
-EnvironmentFile=-/etc/prima/node.env
-ExecStart=/opt/prima/node/idle-shutdown.sh

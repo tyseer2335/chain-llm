@@ -1,0 +1,33 @@
+[chain-node] llama-cli rank=0/4 master=10.42.1.10 next=10.42.1.11 threads=2
+llama_model_loader: loaded meta data with 29 key-value pairs and 292 tensors from /models/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf (version GGUF V3 (latest))
+llm_load_print_meta: format           = GGUF V3 (latest)
+llm_load_print_meta: arch             = llama
+llm_load_print_meta: vocab type       = BPE
+llm_load_print_meta: n_vocab          = 128256
+llm_load_print_meta: n_ctx_train      = 131072
+llm_load_print_meta: n_embd           = 4096
+llm_load_print_meta: n_layer          = 32
+llm_load_print_meta: n_head           = 32
+llm_load_print_meta: model type       = 8B
+llm_load_print_meta: model ftype      = Q4_K - Medium
+llm_load_print_meta: model params     = 8.03 B
+llm_load_print_meta: model size       = 4.58 GiB (4.89 BPW) 
+llm_load_print_meta: general.name     = Meta Llama 3.1 8B Instruct
+
+Using window size: 8, GPU layers: 0
+
+sampler seed: 490
+sampler params: 
+	repeat_last_n = 64, repeat_penalty = 1.000, frequency_penalty = 0.000, presence_penalty = 0.000
+	top_k = 40, tfs_z = 1.000, top_p = 0.950, min_p = 0.050, typical_p = 1.000, temp = 0.800
+
+sampler chain: logits -> logit-bias -> penalties -> top-k -> greedy 
+generate: n_ctx = 4096, n_batch = 2048, n_predict = 64, n_keep = 1
+
+What is edge AI? Edge AI runs models on devices.
+
+llama_perf_sampler_print:    sampling time =       4.10 ms /   576 runs   (    0.01 ms per token, 140487.80 tokens per second)
+llama_perf_context_print:        load time =    1834.70 ms
+llama_perf_context_print: prompt eval time =     812.50 ms /     6 tokens (  135.42 ms per token,     7.38 tokens per second)
+llama_perf_context_print:        eval time =    7012.00 ms /    63 runs   (  111.30 ms per token,     8.98 tokens per second)
+llama_perf_context_print:       total time =    9100.00 ms /    69 tokens

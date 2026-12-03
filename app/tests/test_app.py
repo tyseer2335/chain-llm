@@ -1,9 +1,9 @@
-"""Tests for prima control (standard library only):
+"""Tests for Chain LLM (standard library only):
 
     cd app && python -m unittest discover -s tests -v
 
 The unit tests cover what the app sends over SSH and how it reads the answers. The flow
-tests drive the whole app against the demo cluster (prima_control/demo.py), which answers
+tests drive the whole app against the demo cluster (chain_llm/demo.py), which answers
 the same commands and writes logs in prima.cpp's formats.
 """
 
@@ -16,9 +16,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from prima_control import demo, models, ring  # noqa: E402
-from prima_control.controller import Controller  # noqa: E402
-from prima_control.devices import parse_probe, probe_command, sh_path  # noqa: E402
+from chain_llm import demo, models, ring  # noqa: E402
+from chain_llm.controller import Controller  # noqa: E402
+from chain_llm.devices import parse_probe, probe_command, sh_path  # noqa: E402
 
 demo.SPEED = 400  # make the simulated cluster fast for tests
 
@@ -126,18 +126,18 @@ class Commands(unittest.TestCase):
         self.assertEqual(args[args.index("-b") + 1], "4096")  # as start-ring.sh does
 
     def test_benchmark_rank0_uses_the_cli_with_stage_timing(self):
-        prog, args = ring.rank_args(self.ring, 0, self.s, "cli", n_predict=16, prompt_file="/home/p/.prima-control/prompt.txt")
+        prog, args = ring.rank_args(self.ring, 0, self.s, "cli", n_predict=16, prompt_file="/home/p/.chain-llm/prompt.txt")
         self.assertEqual(prog, "llama-cli")
-        self.assertEqual(args[args.index("-f") + 1], "/home/p/.prima-control/prompt.txt")
+        self.assertEqual(args[args.index("-f") + 1], "/home/p/.chain-llm/prompt.txt")
         self.assertIn("PRIMA_STAGE_TIMING=1", ring.launch_command(self.ring, 0, self.s, "cli", stage_timing=True,
                                                                   prompt_file="/p.txt"))
 
     def test_launch_is_detached_and_logged(self):
         cmd = ring.launch_command(self.ring, 1, self.s)
         # only prima.cpp goes in the background, so $! is its pid and not a subshell's
-        self.assertTrue(cmd.startswith('mkdir -p "$HOME/.prima-control" && cd "$HOME/prima.cpp" || exit 1; nohup env'))
-        self.assertIn('> "$HOME/.prima-control/rank1.log" 2>&1 < /dev/null & '
-                      'echo $! > "$HOME/.prima-control/rank1.pid"; echo $!', cmd)
+        self.assertTrue(cmd.startswith('mkdir -p "$HOME/.chain-llm" && cd "$HOME/prima.cpp" || exit 1; nohup env'))
+        self.assertIn('> "$HOME/.chain-llm/rank1.log" 2>&1 < /dev/null & '
+                      'echo $! > "$HOME/.chain-llm/rank1.pid"; echo $!', cmd)
         self.assertIn('-m "$HOME/models/M.gguf"', cmd)
 
     def test_the_pid_printed_is_prima_cpps_own(self):
@@ -163,7 +163,7 @@ class Commands(unittest.TestCase):
         self.assertIn("for port in 9000 10000 8080;", cmd)  # rank 0 also frees the chat server's port
         self.assertIn("for port in 9002 10002;", ring.free_ports_command(2))
         self.assertIn("for port in 9102 10202;", ring.free_ports_command(2, 9100, 10200))
-        self.assertIn('"$HOME/.prima-control"/rank*.pid', cmd)
+        self.assertIn('"$HOME/.chain-llm"/rank*.pid', cmd)
 
     def test_free_ports_answer(self):
         freed, busy = ring.parse_free_ports("freed=pid 812\nfreed=9000 812\nfreed=10001 901\nbusy=8080 python3\nfree=done\n")
@@ -593,20 +593,20 @@ class Settings(unittest.TestCase):
 
     def test_settings_folder_on_each_platform(self):
         from unittest import mock
-        from prima_control import ssh
+        from chain_llm import ssh
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             with mock.patch.object(ssh.sys, "platform", "darwin"), mock.patch.object(ssh.Path, "home", return_value=home):
-                self.assertEqual(ssh.app_dir(), home / "Library" / "Application Support" / "prima-control")
+                self.assertEqual(ssh.app_dir(), home / "Library" / "Application Support" / "chain-llm")
             with mock.patch.object(ssh.sys, "platform", "linux"), mock.patch.object(ssh.Path, "home", return_value=home), \
                     mock.patch.dict(ssh.os.environ, {"XDG_CONFIG_HOME": ""}):
-                self.assertEqual(ssh.app_dir(), home / ".config" / "prima-control")
+                self.assertEqual(ssh.app_dir(), home / ".config" / "chain-llm")
             with mock.patch.object(ssh.sys, "platform", "win32"), mock.patch.dict(ssh.os.environ, {"APPDATA": str(home / "AppData")}):
-                self.assertEqual(ssh.app_dir(), home / "AppData" / "prima-control")
-            self.assertTrue((home / "Library" / "Application Support" / "prima-control").is_dir())
+                self.assertEqual(ssh.app_dir(), home / "AppData" / "chain-llm")
+            self.assertTrue((home / "Library" / "Application Support" / "chain-llm").is_dir())
 
     def test_the_window_remembers_light_or_dark(self):
-        from prima_control.api import Api
+        from chain_llm.api import Api
         with tempfile.TemporaryDirectory() as tmp:
             f = Path(tmp) / "ui.json"
             api = Api(Controller(demo=True), prefs_file=f)

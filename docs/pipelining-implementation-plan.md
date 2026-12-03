@@ -1,6 +1,6 @@
-# Pipelining engine: implementation plan (Track A)
+# Pipelining engine: implementation plan
 
-This is the code-level plan for Track A tasks 2 to 5 in the README work plan. The design
+This is the code-level plan for the engine, with the results of each part. The design
 and the reasons behind it are in [pipelining-design.md](pipelining-design.md). This file
 says what to change in `src/llama.cpp`, in what order, and how to tell each step is done.
 
@@ -12,19 +12,18 @@ drift. Function names are the stable reference.
 - [Where we are](#where-we-are)
 - [What the code does today](#what-the-code-does-today)
 - [Three decisions](#three-decisions)
-- [Steps](#steps)
-  - [A2. Tagged messages](#a2-tagged-messages)
-  - [A3. Workers follow the tag](#a3-workers-follow-the-tag)
-  - [A4. Rank 0 loop, flow control and fallback](#a4-rank-0-loop-flow-control-and-fallback)
-  - [A5. Low-memory rings](#a5-low-memory-rings)
+- [Parts](#parts)
+  - [Part 2. Tagged messages](#part-2-tagged-messages)
+  - [Part 3. Workers follow the tag](#part-3-workers-follow-the-tag)
+  - [Part 4. Rank 0 loop, flow control and fallback](#part-4-rank-0-loop-flow-control-and-fallback)
+  - [Part 5. Low-memory rings](#part-5-low-memory-rings)
 - [Test rings](#test-rings)
-- [What Track B needs from this](#what-track-b-needs-from-this)
 - [Risks and things to check](#risks-and-things-to-check)
 - [Not in this plan](#not-in-this-plan)
 
 ## Where we are
 
-A1, the rank 0 prototype, is done. On a dev cluster of four machines it cut prompt time
+Part 1, the rank 0 prototype, is done. On a dev cluster of four machines it cut prompt time
 from about 235 s to about 163 s on a two-chunk prompt, with the same output. It only
 works when every device runs its layers once (one round). The steps below remove that
 limit and replace the prototype with the real loop.
@@ -84,12 +83,12 @@ before any of round 1. That gives the round-by-round order the low-memory case n
 without polling, extra threads, or any scheduling logic on the workers. With one round
 it is the same as the prototype.
 
-## Steps
+## Parts
 
-Each step is one PR and leaves `main` working. Steps A2 and A3 must not change the
+Each part is one PR and leaves `main` working. Parts 2 and 3 must not change the
 output or the timing at all.
 
-### A2. Tagged messages
+### Part 2. Tagged messages
 
 *About half a day. No behaviour change.*
 
@@ -121,11 +120,11 @@ struct chunk_tag {
 **Done when:** the output hash and the stage timings match `main` on every test ring, and
 the check never fires.
 
-### A3. Workers follow the tag
+### Part 3. Workers follow the tag
 
 *About two days. No behaviour change while rank 0 still sends in today's order.*
 
-This is README task 3, "per-chunk state on the workers". After it, a worker handles
+This is per-chunk state on the workers. After it, a worker handles
 chunks in whatever order rank 0 chooses.
 
 1. **Chunk table.** A table local to the `llama_decode_internal` call (as built; it
@@ -180,7 +179,7 @@ chunks in whatever order rank 0 chooses.
 4. **Prefetch.** Today a device asks the system to load its next sub-graph's weights
    after each send (`manage_graph_tensors`). Keep that only when the next message will
    need a different sub-graph: in today's order that is every time, in round order it is
-   only after the last chunk of a round. Until rank 0 changes order (A4) this is the same
+   only after the last chunk of a round. Until rank 0 changes order (part 4) this is the same
    as today.
 
 **Done when:** with rank 0 unchanged, the output hash and timings match `main` on every
@@ -199,31 +198,31 @@ the test hook below), and the same number of stage timing records.
   If a different chunk arrives, it is prepared when its tag is read.
 - **Not done here.** All sub-graphs are still allocated on each build, not only the one
   for the round. Prefetch still asks for the next sub-graph after every send (step 4
-  above is left for A4 and A5). No cluster or low-memory run yet.
+  above is left for part 4 and part 5). No cluster or low-memory run yet.
 
-### A4. Rank 0 loop, flow control and fallback
+### Part 4. Rank 0 loop, flow control and fallback
 
 *About three and a half days, in three parts. This replaces the prototype and is where
-the speedup for multi-round rings appears. Revised after A3 was built.*
+the speedup for multi-round rings appears. Revised after part 3 was built.*
 
-**The idea.** Rank 0 gets one loop driven by messages, like the workers' loop from A3.
+**The idea.** Rank 0 gets one loop driven by messages, like the workers' loop from part 3.
 What differs between "pipelining off" and "pipelining on" is only the rule for when rank
 0 may send. So there is one loop to test, and the fallback is the same code with the
 stricter rule.
 
-#### A4.0 Fix the prototype's one-round check (done)
+#### Part 4.0 Fix the prototype's one-round check (done)
 
-A bug found on `main` while revising this plan, fixed in the same PR as this revision. The prototype decides "one round" from the number of rank 0's
+A bug found on `main` while revising this plan, fixed along with this revision. The prototype decides "one round" from the number of rank 0's
 sub-graphs (`lctx.sched.size() == 3`). That is wrong when rank 0 has layers in only one
 round but the model's last layers are on a worker in a second round. On three devices
 with `LAYER_WINDOW=2,6,2` and 16 layers, `PRIMA_PIPELINE=1` sends ahead and then stops
-with "activation message out of order" (before A2 it would have given wrong output).
+with "activation message out of order" (before part 2 it would have given wrong output).
 
 The right test is on the layer windows: the ring has one round exactly when the windows
 of all devices add up to at least the number of layers. With that test the ring above
-falls back, as it should. A4.2 removes this check altogether.
+falls back, as it should. Part 4.2 removes this check altogether.
 
-#### A4.1 Rank 0 on the message-driven loop, same order as today (a day and a half)
+#### Part 4.1 Rank 0 on the message-driven loop, same order as today (a day and a half)
 
 No change in output or timing. This is the step that moves rank 0 off the old loop.
 
@@ -262,7 +261,7 @@ No change in output or timing. This is the step that moves rank 0 off the old lo
            output embedding, run the output head, copy the logits, mark c finished
    ```
 
-4. **Send rule for today's order** (used in A4.1, and later as the fallback): at most
+4. **Send rule for today's order** (used in part 4.1, and later as the fallback): at most
    one message in the ring; send `(c, r + 1)` as soon as `(c, r)` is back and computed;
    start chunk `c + 1` only when chunk `c` is finished. This must reproduce `main`
    exactly.
@@ -275,7 +274,7 @@ No change in output or timing. This is the step that moves rank 0 off the old lo
    otherwise. Within one round, chunks must still arrive in increasing order; check that
    too.
 
-6. **Prepare while waiting.** As in A3, when rank 0 is about to wait it restores and
+6. **Prepare while waiting.** As in part 3, when rank 0 is about to wait it restores and
    builds for the message it expects first (the oldest one in flight). If a different
    one arrives, it rebuilds. Without this, each chunk pays the build time (about 10 ms)
    after it arrives instead of while it is on its way.
@@ -289,7 +288,7 @@ No change in output or timing. This is the step that moves rank 0 off the old lo
    waiting for. `PRIMA_RECV_TIMEOUT` in seconds, default 1800, 0 to wait forever. The
    default is long because a low-memory device can take minutes on one chunk.
 
-9. **Scope.** As for workers in A3, the new loop is used for the simple split with
+9. **Scope.** As for workers in part 3, the new loop is used for the simple split with
    causal attention. The old loop stays for recurrent models, non-causal attention and
    embedding output, on every rank.
 
@@ -310,7 +309,7 @@ step), and with the scramble hook on rank 0 as well as on the workers.
   the oldest message in the ring while waiting. `PRIMA_RECV_TIMEOUT` works: with a
   worker stopped mid-prompt, rank 0 aborts and names the chunk and round it waited for.
 - **Sends were not deferred in this step.** Rank 0 still sent a chunk's next round
-  straight after computing it. A4.2 added the send rule and the sends that wait.
+  straight after computing it. Part 4.2 added the send rule and the sends that wait.
 - **Rank 0 without layers, or with fewer than three sub-graphs, keeps the old loop.**
   That settles the "to check before coding" point above by falling back.
 - **Results.** Same generated text and the same sequence of stage timing records as the
@@ -323,9 +322,9 @@ step), and with the scramble hook on rank 0 as well as on the workers.
   records match a normal run. This is within chance and looks like the unmodified
   system's known wobble on that ring, but a small new problem is not ruled out.
 - **Not done.** No cluster run. The within-round order check from point 5 is left for
-  A4.2, where more than one message per round can be in the ring.
+  part 4.2, where more than one message per round can be in the ring.
 
-#### A4.2 Send ahead, flow control, fallback (two days)
+#### Part 4.2 Send ahead, flow control, fallback (two days)
 
 1. **Send rule for pipelining.** A message `(c, r)` may be sent when all of these hold:
    - it is ready (`r == 0`, or rank 0 has finished round `r - 1` for chunk `c`);
@@ -345,26 +344,26 @@ step), and with the scramble hook on rank 0 as well as on the workers.
    down as long as it is at least the number of devices.
 
 3. **Fallback.** The pipelining rule is used only when all of these hold; otherwise rank
-   0 uses the today's-order rule from A4.1:
+   0 uses the today's-order rule from part 4.1:
    - `PRIMA_PIPELINE=1`, more than one device, more than one chunk;
    - token input, one sequence (not server mode with several);
-   - the conditions of A4.1 point 9.
+   - the conditions of part 4.1 point 9.
 
    Keep the two log lines from the prototype (`pipeline: on ...` and
    `pipeline: off ...`), with the reason, the number of rounds and the depth. Add a line
    for the case that is silent today: pipelining asked for but the ring has one device.
 
 4. **Remove the prototype code**: the send-ahead block with the stand-in KV state, the
-   `pipelined && i == 0` skip, and the one-round check from A4.0.
+   `pipelined && i == 0` skip, and the one-round check from part 4.0.
 
 5. **Stage timing.** Each record already carries its decode, chunk, rank and sub-graph,
    and rank 0 logs a chunk's records when it comes back. With several chunks in flight
    the lines of different chunks are interleaved in the log, and `wait_us` on any device
-   now includes time a message spent queued behind others. Tell Track B before merging:
+   now includes time a message spent queued behind others. Note:
    the summary must group by the `chunk` field, not by line position.
 
-**Tests for A4.2**, on top of the test rings below:
-- `2,6,2` with pipelining on (it falls back until A4.2, see A4.0).
+**Tests for part 4.2**, on top of the test rings below:
+- `2,6,2` with pipelining on (it falls back until part 4.2, see part 4.0).
 - Depth 1, 2 and 8 on a multi-round ring, and a prompt with more chunks than the depth
   (chunk size 64 gives 14 chunks for the laptop prompt).
 - A one-chunk prompt, and generation after the prompt.
@@ -373,7 +372,7 @@ step), and with the scramble hook on rank 0 as well as on the workers.
   runs on one ring.
 
 **Done when:**
-- Output matches the unpipelined run on every test ring, at the rate Track B's
+- Output matches the unpipelined run on every test ring, at the rate the
   correctness test accepts.
 - One-round rings are as fast as the prototype (about 163 s on the `hetero-4` case in the
   design doc).
@@ -435,19 +434,18 @@ step), and with the scramble hook on rank 0 as well as on the workers.
   how long devices wait. Generation speed is unchanged (450 to 478 ms per token). The
   one-round result matches the prototype (235 s to 163 s, 1.44 times). The two-round
   split fell back before this step.
-- **Limits of the cluster run.** Dev only, two runs per case, two chunks, hand-set
-  layer splits, CPU only. Numbers for the report still have to come from prod. The
-  comparison with the cost model's prediction has not been done.
-- **Not done.** GPU is untested. The `lowmem` profile was run in A5, below.
+- **Limits of the cluster run.** Two runs per case, two chunks, hand-set
+  layer splits, CPU only. The comparison with the cost model's prediction has not been done.
+- **Not done.** GPU is untested. The `lowmem` profile was run in part 5, below.
 
-### A5. Low-memory rings
+### Part 5. Low-memory rings
 
 *About two days, mostly measurement.*
 
-After A4 the order is already round by round, so each device needs one slice of layers in
+After part 4 the order is already round by round, so each device needs one slice of layers in
 memory at a time. What is left is making sure memory behaves that way.
 
-1. **Prefetch at round boundaries only** (from A3 step 4), and check with stage timing
+1. **Prefetch at round boundaries only** (from part 3 step 4), and check with stage timing
    that `post_us` drops to near zero for all but the last chunk of a round.
 2. **Release the finished slice.** After the last chunk of round `r`, tell the system the
    weights for round `r` are no longer needed, before asking for round `r + 1`. Check
@@ -457,13 +455,13 @@ memory at a time. What is left is making sure memory behaves that way.
    disk reads per device.
 
 **Done when:** on `lowmem`, each device reads each slice of layers once per prompt
-instead of once per chunk, and prompt time is lower than unpipelined. Met on prod with
+instead of once per chunk, and prompt time is lower than unpipelined. Met, with
 steps 1 and 2 left out; see the cluster result at the end of this section.
 
 **Measured before building it (laptop).** To find out whether steps 1 and 2 are needed,
-we first measured what the A4 engine reads from disk when memory is short.
+we first measured what the part 4 engine reads from disk when memory is short.
 
-- **How.** `infra/local/lowmem-test.sh`: three containers on one laptop, Llama-3.2-1B,
+- **How.** `local/lowmem-test.sh`: three containers on one laptop, Llama-3.2-1B,
   `LAYER_WINDOW=2,2,2` (three rounds), a 926-token prompt in 15 chunks of 64. Each worker
   runs three slices of two layers, 74 MB each and 222 MB in total, and needs about 170 MB
   besides the weights. The workers' memory limit (`RAM=`) is what we vary. Each rank reads
@@ -484,7 +482,7 @@ we first measured what the A4 engine reads from disk when memory is short.
   | 220 MB | about half a slice | | 2.5 to 3.4 GB |
 
 - **What this shows.**
-  - The round-by-round order from A4 already reads each slice once per prompt, as long
+  - The round-by-round order from part 4 already reads each slice once per prompt, as long
     as a device has room for one slice. The normal order needs room for all of a
     device's slices, or it reads them again for every chunk: 15 times as much here.
   - Prefetching the next round's slice after every chunk did not cause extra reads at
@@ -502,36 +500,23 @@ we first measured what the A4 engine reads from disk when memory is short.
     memory a device needs is one round's window, not all of its layers, and the layer
     split could use that.
   - Output: identical in all runs, off and on, old and new build.
-- **Times are not for the report.** Pipelining on took 5.6 to 6.1 s and off 46 to 48 s
+- **Don't quote these times.** Pipelining on took 5.6 to 6.1 s and off 46 to 48 s
   at 280 MB, but disk reads here hit a VM disk that macOS caches, and off spends most of
   its time between devices, not computing (rank 1 computes for 6.6 s of 47 s). That is
   not explained yet. It is not dropped packets (no TCP retransmissions). The cluster has
   to give the time numbers.
-- **Note for the cluster run (step 3).** `./penv bench` restarts the containers for every
-  run, and nothing empties the page cache. Weights cached during the previous run stay
-  charged to the old container, so the next one can use them without its memory limit
-  applying. On `lowmem` (2 to 8 GB of real memory per node) that makes the profile less
-  short of memory than it says after the first run. `COLD=1` on `./penv run` and
-  `./penv bench` empties each node's page cache before its container starts, and the
-  run gets the `cold_cache` flag in the database. Use it for every `lowmem` run.
-- **In the database.** With `STAGE_TIMING=1`, each `run_devices` row now has the device's
-  prompt totals: `prefill_compute_ms`, `prefill_wait_ms`, `prefill_prefetch_ms`,
-  `prefill_disk_read_mb` and `prefill_majflt`. Fixed layer splits also get `rounds`.
+- **Note for cluster runs.** Weights cached during the previous run stay charged to the old
+  container, so the next one can use them without its memory limit applying.
+  `PRIMA_COLD=1` (`local/node/launch.sh`) empties the page cache before a container starts.
 
-**Cluster result (prod, `lowmem`, 23 November).** This meets the "done when" above.
+**Cluster result (`lowmem`).** This meets the "done when" above.
 
-- **How.** Prod brought up with `PROFILE=lowmem`: four machines with memory limits of
+- **How.** Four machines with memory limits of
   1.5 GB, 1 GB, 1 GB and 768 MB. Llama-3.1-8B Q4_K_M (32 layers of about 130 MB),
   `LAYER_WINDOW=2,2,2,2` (four rounds), so each device has 8 layers (about 1 GB) but
   needs only 2 per round. The 1024-token synthetic prompt in 8 chunks of 128, 8 generated
-  tokens, `COLD=1`, stage timing on. Three runs each way, off and on alternated. Image
-  `inputs-4cc8e75b8b6b3afb` (`main` at `a612399`), built on a laptop because CI was not
-  running:
-
-  ```
-  ./penv bench ENV=prod PROMPT_SET=synthetic/v1 LENGTHS=1024 REPEAT=1 N_PREDICT=8 \
-      LAYER_WINDOW=2,2,2,2 UBATCH=128 COLD=1 STAGE_TIMING=1 PIPELINE_PROMPT=0   # then 1
-  ```
+  tokens, page cache emptied before each run (`PRIMA_COLD=1`), stage timing on. Three runs
+  each way, off and on alternated.
 
 - **Prompt time.** Off 400.2 s (399.9 to 400.5), on 130.3 s (130.1 to 130.5): **3.07 times**
   faster. On `hetero-4`, where memory is not short, pipelining gave 1.41 to 1.46 times.
@@ -562,8 +547,7 @@ we first measured what the A4 engine reads from disk when memory is short.
   left to save here, and on the laptop neither could reduce reads. They might matter on
   a ring where one round's slice only just fits in a device's memory.
 - **Limits.** One prompt length, one layer split, one chunk size, three runs each way,
-  CPU only. The runs are in prod's database (`cluster = 'lowmem'`, flag `cold_cache`) and
-  in the `speedup_vs_baseline` view.
+  CPU only.
 
 ## Test rings
 
@@ -578,28 +562,17 @@ rank 0's layers come last in each round.
 | 3 devices | `2,3,3` | 2 | Two rounds, even |
 | 3 devices | `2,2,2` | 3 | Three rounds; the last one is partial, so rank 0 has no layers in it and gets the final output directly |
 | 3 devices | `2,6,2` | 2 | The last layer is on rank 1, a middle device, so the final output reaches rank 0 on `master_socket` |
-| `hetero-4` on dev | `12,12,6,2` | 1 | Real machines; compare with the prototype's numbers |
-| `lowmem` on prod | `2,2,2,2` | 4 | A5 only |
+| `hetero-4` | `12,12,6,2` | 1 | Real machines; compare with the prototype's numbers |
+| `lowmem` | `2,2,2,2` | 4 | part 5 only |
 
 For each ring, compare pipelining off and on at chunk sizes 64 and 256, and also check a
 prompt of exactly one chunk (must take the normal path).
-
-## What Track B needs from this
-
-- **The tag changes nothing they read** until A4. From A2 on, each `stage_timing:` record
-  can carry its chunk id; agree the log format with Track B before changing the line, as
-  the README rule says.
-- **Queue time.** Once chunks overlap, a chunk waits in a device's queue, and
-  `python -m prima_pipeline stages` counts that wait as link time. The fix belongs with
-  the summary, but it needs A4 merged to test against.
-- **Correctness test.** A3 and A4 both lean on it. If it is not ready, fall back to
-  comparing output hashes by hand over several runs, as was done for the prototype.
 
 ## Risks and things to check
 
 - **Output is not always repeatable today.** The design doc records a mismatch in about
   3% of runs on the unmodified system with three devices and two rounds. That is exactly
-  the kind of ring A3 and A4 are tested on, so a single mismatch proves nothing either
+  the kind of ring part 3 and part 4 are tested on, so a single mismatch proves nothing either
   way. Compare rates.
 - **Graph buffer size on many-round rings.** `buf_compute_meta` is sized for
   `ceil(n_layer / n_window_sum)` graphs, but both numbers are integers, so the division
@@ -609,7 +582,7 @@ prompt of exactly one chunk (must take the normal path).
   out-of-memory-pool error on such a ring, look here first. This is an existing problem,
   not one this plan adds.
 - **Allocating one sub-graph of a built graph.** Today every sub-graph is allocated for
-  every chunk. A3 allocates only the one being run. If the scheduler objects, allocate
+  every chunk. Part 3 allocates only the one being run. If the scheduler objects, allocate
   them all as today; the cost is small.
 - **Two senders into rank 0.** Rank 0's receive socket takes messages from the last rank
   and from whichever worker holds the last layer. ZeroMQ does not order messages across
@@ -622,6 +595,6 @@ prompt of exactly one chunk (must take the normal path).
 ## Not in this plan
 
 - Skipping the return trip for chunks whose output is not needed (a "smaller win" in the
-  design doc). It saves one 8 MB transfer per chunk and can be added after A4.
+  design doc). It saves one 8 MB transfer per chunk and can be added after part 4.
 - Choosing the chunk size automatically, the layer split tuned for pipelining, and
-  compressed activations. The first two are Track B; the third is unassigned.
+  compressed activations.

@@ -1,5 +1,0 @@
-# Test tools only. The pipeline itself needs nothing installed (Python 3.12 standard
-# library), and its tests also run without these: python3 -m unittest discover -s tests
-pytest==9.2.0
-pytest-cov==7.1.0
-coverage==7.17.4

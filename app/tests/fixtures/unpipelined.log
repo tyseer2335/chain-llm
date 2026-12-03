@@ -1,0 +1,367 @@
+[netem] eth0 -> 172.30.0.0/24: delay 3ms rate 610mbit
+[chain-node] llama-cli rank=0/3 master=172.30.0.10 next=172.30.0.11 threads=2
+build: 65 (3ba275d) with cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0 for aarch64-linux-gnu
+main: llama backend init
+main: load the model and apply lora adapter, if any
+llama_model_loader: loaded meta data with 35 key-value pairs and 147 tensors from /models/Llama-3.2-1B-Instruct-Q4_K_M.gguf (version GGUF V3 (latest))
+llama_model_loader: Dumping metadata keys/values. Note: KV overrides do not apply in this output.
+llama_model_loader: - kv   0:                       general.architecture str              = llama
+llama_model_loader: - kv   1:                               general.type str              = model
+llama_model_loader: - kv   2:                               general.name str              = Llama 3.2 1B Instruct
+llama_model_loader: - kv   3:                           general.finetune str              = Instruct
+llama_model_loader: - kv   4:                           general.basename str              = Llama-3.2
+llama_model_loader: - kv   5:                         general.size_label str              = 1B
+llama_model_loader: - kv   6:                            general.license str              = llama3.2
+llama_model_loader: - kv   7:                               general.tags arr[str,6]       = ["facebook", "meta", "pytorch", "llam...
+llama_model_loader: - kv   8:                          general.languages arr[str,8]       = ["en", "de", "fr", "it", "pt", "hi", ...
+llama_model_loader: - kv   9:                          llama.block_count u32              = 16
+llama_model_loader: - kv  10:                       llama.context_length u32              = 131072
+llama_model_loader: - kv  11:                     llama.embedding_length u32              = 2048
+llama_model_loader: - kv  12:                  llama.feed_forward_length u32              = 8192
+llama_model_loader: - kv  13:                 llama.attention.head_count u32              = 32
+llama_model_loader: - kv  14:              llama.attention.head_count_kv u32              = 8
+llama_model_loader: - kv  15:                       llama.rope.freq_base f32              = 500000.000000
+llama_model_loader: - kv  16:     llama.attention.layer_norm_rms_epsilon f32              = 0.000010
+llama_model_loader: - kv  17:                 llama.attention.key_length u32              = 64
+llama_model_loader: - kv  18:               llama.attention.value_length u32              = 64
+llama_model_loader: - kv  19:                          general.file_type u32              = 15
+llama_model_loader: - kv  20:                           llama.vocab_size u32              = 128256
+llama_model_loader: - kv  21:                 llama.rope.dimension_count u32              = 64
+llama_model_loader: - kv  22:                       tokenizer.ggml.model str              = gpt2
+llama_model_loader: - kv  23:                         tokenizer.ggml.pre str              = llama-bpe
+llama_model_loader: - kv  24:                      tokenizer.ggml.tokens arr[str,128256]  = ["!", "\"", "#", "$", "%", "&", "'", ...
+llama_model_loader: - kv  25:                  tokenizer.ggml.token_type arr[i32,128256]  = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, ...
+llama_model_loader: - kv  26:                      tokenizer.ggml.merges arr[str,280147]  = ["Ġ Ġ", "Ġ ĠĠĠ", "ĠĠ ĠĠ", "...
+llama_model_loader: - kv  27:                tokenizer.ggml.bos_token_id u32              = 128000
+llama_model_loader: - kv  28:                tokenizer.ggml.eos_token_id u32              = 128009
+llama_model_loader: - kv  29:                    tokenizer.chat_template str              = {{- bos_token }}\n{%- if custom_tools ...
+llama_model_loader: - kv  30:               general.quantization_version u32              = 2
+llama_model_loader: - kv  31:                      quantize.imatrix.file str              = /models_out/Llama-3.2-1B-Instruct-GGU...
+llama_model_loader: - kv  32:                   quantize.imatrix.dataset str              = /training_dir/calibration_datav3.txt
+llama_model_loader: - kv  33:             quantize.imatrix.entries_count i32              = 112
+llama_model_loader: - kv  34:              quantize.imatrix.chunks_count i32              = 125
+llama_model_loader: - type  f32:   34 tensors
+llama_model_loader: - type q4_K:   96 tensors
+llama_model_loader: - type q6_K:   17 tensors
+llm_load_vocab: special tokens cache size = 256
+llm_load_vocab: token to piece cache size = 0.7999 MB
+llm_load_print_meta: format           = GGUF V3 (latest)
+llm_load_print_meta: arch             = llama
+llm_load_print_meta: vocab type       = BPE
+llm_load_print_meta: n_vocab          = 128256
+llm_load_print_meta: n_merges         = 280147
+llm_load_print_meta: vocab_only       = 0
+llm_load_print_meta: n_ctx_train      = 131072
+llm_load_print_meta: n_embd           = 2048
+llm_load_print_meta: n_layer          = 16
+llm_load_print_meta: n_head           = 32
+llm_load_print_meta: n_head_kv        = 8
+llm_load_print_meta: n_rot            = 64
+llm_load_print_meta: n_swa            = 0
+llm_load_print_meta: n_embd_head_k    = 64
+llm_load_print_meta: n_embd_head_v    = 64
+llm_load_print_meta: n_gqa            = 4
+llm_load_print_meta: n_embd_k_gqa     = 512
+llm_load_print_meta: n_embd_v_gqa     = 512
+llm_load_print_meta: f_norm_eps       = 0.0e+00
+llm_load_print_meta: f_norm_rms_eps   = 1.0e-05
+llm_load_print_meta: f_clamp_kqv      = 0.0e+00
+llm_load_print_meta: f_max_alibi_bias = 0.0e+00
+llm_load_print_meta: f_logit_scale    = 0.0e+00
+llm_load_print_meta: n_ff             = 8192
+llm_load_print_meta: n_expert         = 0
+llm_load_print_meta: n_expert_used    = 0
+llm_load_print_meta: causal attn      = 1
+llm_load_print_meta: pooling type     = 0
+llm_load_print_meta: rope type        = 0
+llm_load_print_meta: rope scaling     = linear
+llm_load_print_meta: freq_base_train  = 500000.0
+llm_load_print_meta: freq_scale_train = 1
+llm_load_print_meta: n_ctx_orig_yarn  = 131072
+llm_load_print_meta: rope_finetuned   = unknown
+llm_load_print_meta: ssm_d_conv       = 0
+llm_load_print_meta: ssm_d_inner      = 0
+llm_load_print_meta: ssm_d_state      = 0
+llm_load_print_meta: ssm_dt_rank      = 0
+llm_load_print_meta: ssm_dt_b_c_rms   = 0
+llm_load_print_meta: model type       = 1B
+llm_load_print_meta: model ftype      = Q4_K - Medium
+llm_load_print_meta: model params     = 1.24 B
+llm_load_print_meta: model size       = 762.81 MiB (5.18 BPW) 
+llm_load_print_meta: general.name     = Llama 3.2 1B Instruct
+llm_load_print_meta: BOS token        = 128000 '<|begin_of_text|>'
+llm_load_print_meta: EOS token        = 128009 '<|eot_id|>'
+llm_load_print_meta: LF token         = 128 'Ä'
+llm_load_print_meta: EOT token        = 128009 '<|eot_id|>'
+llm_load_print_meta: EOM token        = 128008 '<|eom_id|>'
+llm_load_print_meta: EOG token        = 128008 '<|eom_id|>'
+llm_load_print_meta: EOG token        = 128009 '<|eot_id|>'
+llm_load_print_meta: max token length = 256
+
+Using window size: 2, GPU layers: 0
+
+llama_context_setup_backend: n_world      = 3
+llama_context_setup_backend: rank         = 0
+llama_context_setup_backend: win_size     = 2
+llama_context_setup_backend: n_ctx        = 2048
+llama_context_setup_backend: n_batch      = 2048
+llama_context_setup_backend: n_ubatch     = 64
+llama_context_setup_backend: flash_attn   = 0
+llama_context_setup_backend: freq_base    = 500000.0
+llama_context_setup_backend: freq_scale   = 1
+llama_context_setup_backend: master_ip    = 172.30.0.10
+llama_context_setup_backend: next_node_ip = 172.30.0.11
+llama_kv_cache_init:         CPU KV buffer size =    16.00 MiB
+llama_context_setup_backend: KV self size  =   16.00 MiB, K (f16):    8.00 MiB, V (f16):    8.00 MiB
+llama_context_setup_backend:        CPU  output buffer size =     0.49 MiB
+llama_context_setup_backend:        CPU compute buffer size =    69.31 MiB (in total)
+llama_init_from_gpt_params: warming up the model with an empty run - please wait ...
+main: llama threadpool init, n_threads = 2
+
+system_info: n_threads = 2 (n_threads_batch = 2) / 8 | AVX = 0 | AVX_VNNI = 0 | AVX2 = 0 | AVX512 = 0 | AVX512_VBMI = 0 | AVX512_VNNI = 0 | AVX512_BF16 = 0 | FMA = 0 | NEON = 1 | SVE = 0 | ARM_FMA = 1 | F16C = 0 | FP16_VA = 1 | RISCV_VECT = 0 | WASM_SIMD = 0 | BLAS = 0 | SSE3 = 0 | SSSE3 = 0 | VSX = 0 | MATMUL_INT8 = 1 | LLAMAFILE = 1 | 
+
+sampler seed: 4294967295
+sampler params: 
+	repeat_last_n = 64, repeat_penalty = 1.000, frequency_penalty = 0.000, presence_penalty = 0.000
+	top_k = 40, tfs_z = 1.000, top_p = 0.950, min_p = 0.050, typical_p = 1.000, temp = 0.000
+	mirostat = 0, mirostat_lr = 0.100, mirostat_ent = 5.000
+sampler chain: logits -> logit-bias -> penalties -> greedy 
+generate: n_ctx = 2048, n_batch = 2048, n_predict = 1, n_keep = 1
+
+# Pipelined prompt processing: design
+
+**Status:** proposal. Nothing here is implemented or measured yet. The cost model and
+speedup bound are reasoning from the code, to be checked by the validation steps in
+[Validate before committing](#validate-before-committing).
+
+## Contents
+
+1. [Goal](#goal)
+2. [What the code does today](#what-the-code-does-today)
+3. [Why pipelining gives the same output](#why-pipelining-gives-the-same-output)
+4. [Cost model](#cost-model)
+5. [Design](#design)
+6. [The low-memory case: round-by-round order](#the-low-memory-case-round-by-round-order)
+7. [Smaller wins](#smaller-wins)
+8. [Validate before committing](#validate-before-committing)
+9. [Build order](#build-order)
+10. [Open questions and risks](#open-questions-and-risks)
+
+## Goal
+
+Cut time-to-first-token (TTFT) for long prompts on a prima.cpp ring, without changing the
+output. Today the prompt is processed one chunk at a time and every device except one is
+idle. We want devices to work on different chunks at the same time.
+
+Terms used below:
+
+| Term | Meaning |
+|---|---|
+| Chunk | A slice of the prompt processed in one pass. In the code this is a *ubatch* of `n_ubatch` tokens (default 512). |
+| Round | One trip around the ring. A model that doesn't fit in memory needs several rounds per chunk; each device runs one *layer window* per round. |
+| Stage | One device running one layer window on one chunk. |
+| Rank 0 | The master device: takes the prompt, embeds it, and computes the output. Layers are assigned starting at rank 1, so rank 0's layer window is the **last** one in each round. |
+
+## What the code does today
+
+`llama_decode_internal` ([src/llama.cpp](../src/llama.cpp)) does this for each batch:
+
+1. Rank 0 sends one metadata message (token count, positions) around the ring.
+2. The batch is split into chunks of `n_ubatch` tokens.
+3. For each chunk, each device loops over its sub-graphs (one per round): receive
+   activations, compute, send to the next device.
+4. Rank 0 **blocks in `llama_recv_tensors`** until the chunk has come back before it starts
+   the next one.
+
+Two things, and only these two, stop a pipeline from forming:
+
+- Rank 0's blocking receive between its sub-graphs.
+- Workers expect messages in a fixed order (chunk 1 round 1, chunk 1 round 2, chunk 2
+  round 1, ...). Messages carry no chunk or round id.
+
+The transport is already suitable: sockets are ZeroMQ push/pull queues, and sends are
+done by ZeroMQ's I/O threads, so a device can compute the next chunk while the previous
+one is still being sent.
+
+Also relevant: `examples/main/main.cpp` splits prompts longer than `n_batch` (default
+2048) across separate `llama_decode` calls, so a pipeline must span those calls.
+
+## Why pipelining gives the same output
+
+Chunk `c` at layer `l` depends on exactly two things:
+
+- chunk `c` at layer `l-1` (the activations passed along the ring), and
+- the KV cache entries of chunks before `c` at layer `l` (stored on the device that owns
+  layer `l`).
+
+So any schedule is exact as long as **each device processes chunks in order for a given
+layer window**. A pipeline does that.
+
+"Exact" means identical to today's system run with the same chunk size. Changing the
+chunk size can change floating-point rounding, so correctness checks must compare
+pipelined and sequential runs at the same `n_ubatch`, at temperature 0, using
+`output_sha256` in the `runs` table.
+
+## Cost model
+
+For one chunk, let `b_d` be the total time device `d` is busy (summed over its rounds),
+and `B` the largest busy time of any device or link (the bottleneck). With `C` chunks:
+
+```
+today:      T = b
+
+llama_perf_sampler_print:    sampling time =       0.06 ms /   927 runs   (    0.00 ms per token, 15982758.62 tokens per second)
+llama_perf_context_print:        load time =     490.05 ms
+llama_perf_context_print: prompt eval time =   48479.48 ms /   926 tokens (   52.35 ms per token,    19.10 tokens per second)
+llama_perf_context_print:        eval time =       0.00 ms /     1 runs   (    0.00 ms per token,      inf tokens per second)
+llama_perf_context_print:       total time =   48482.59 ms /   927 tokens
+stage_timing: decode=0 chunk=0 rank=0 sub=0 n_tokens=64 prep_us=8509 wait_us=0 compute_us=332 post_us=0 recv_wall_us=0 send_wall_us=1795321514793304 read_kb=396 majflt=3
+stage_timing: decode=0 chunk=0 rank=1 sub=0 n_tokens=64 prep_us=3959 wait_us=838367 compute_us=217270 post_us=260 recv_wall_us=1795321515631668 send_wall_us=1795321515848994 read_kb=78640 majflt=28
+stage_timing: decode=0 chunk=0 rank=2 sub=0 n_tokens=64 prep_us=3766 wait_us=1166315 compute_us=106530 post_us=144 recv_wall_us=1795321515965637 send_wall_us=1795321516072205 read_kb=69212 majflt=35
+stage_timing: decode=0 chunk=0 rank=0 sub=1 n_tokens=64 prep_us=0 wait_us=1372159 compute_us=107398 post_us=10 recv_wall_us=1795321516165698 send_wall_us=1795321516273145 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=0 rank=1 sub=1 n_tokens=64 prep_us=0 wait_us=1118008 compute_us=138380 post_us=387 recv_wall_us=1795321516967567 send_wall_us=1795321517106178 read_kb=73228 majflt=17
+stage_timing: decode=0 chunk=0 rank=2 sub=1 n_tokens=64 prep_us=0 wait_us=1152027 compute_us=133615 post_us=383 recv_wall_us=1795321517224792 send_wall_us=1795321517358602 read_kb=77336 majflt=22
+stage_timing: decode=0 chunk=0 rank=0 sub=2 n_tokens=64 prep_us=0 wait_us=1192032 compute_us=96026 post_us=17 recv_wall_us=1795321517465428 send_wall_us=1795321517561597 read_kb=236 majflt=2
+stage_timing: decode=0 chunk=0 rank=1 sub=2 n_tokens=64 prep_us=0 wait_us=758988 compute_us=137440 post_us=275 recv_wall_us=1795321517865874 send_wall_us=1795321518003355 read_kb=72532 majflt=23
+stage_timing: decode=0 chunk=0 rank=2 sub=2 n_tokens=64 prep_us=0 wait_us=732827 compute_us=62811 post_us=183 recv_wall_us=1795321518091663 send_wall_us=1795321518154503 read_kb=40296 majflt=14
+stage_timing: decode=0 chunk=0 rank=0 sub=3 n_tokens=64 prep_us=0 wait_us=602557 compute_us=12 post_us=18 recv_wall_us=1795321518164214 send_wall_us=0 read_kb=60 majflt=1
+stage_timing: decode=0 chunk=1 rank=0 sub=0 n_tokens=64 prep_us=110 wait_us=0 compute_us=116 post_us=0 recv_wall_us=0 send_wall_us=1795321518164485 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=1 rank=1 sub=0 n_tokens=64 prep_us=709 wait_us=1041970 compute_us=152665 post_us=344 recv_wall_us=1795321519046424 send_wall_us=1795321519199131 read_kb=77752 majflt=26
+stage_timing: decode=0 chunk=1 rank=2 sub=0 n_tokens=64 prep_us=185 wait_us=1159830 compute_us=106804 post_us=172 recv_wall_us=1795321519314708 send_wall_us=1795321519421635 read_kb=68440 majflt=19
+stage_timing: decode=0 chunk=1 rank=0 sub=1 n_tokens=64 prep_us=0 wait_us=1360742 compute_us=106807 post_us=10 recv_wall_us=1795321519525265 send_wall_us=1795321519632123 read_kb=88 majflt=1
+stage_timing: decode=0 chunk=1 rank=1 sub=1 n_tokens=64 prep_us=0 wait_us=919444 compute_us=138995 post_us=342 recv_wall_us=1795321520119231 send_wall_us=1795321520258735 read_kb=71932 majflt=16
+stage_timing: decode=0 chunk=1 rank=2 sub=1 n_tokens=64 prep_us=0 wait_us=926975 compute_us=140318 post_us=171 recv_wall_us=1795321520348844 send_wall_us=1795321520489242 read_kb=76148 majflt=18
+stage_timing: decode=0 chunk=1 rank=0 sub=2 n_tokens=64 prep_us=0 wait_us=937386 compute_us=92821 post_us=17 recv_wall_us=1795321520569595 send_wall_us=1795321520662495 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=1 rank=1 sub=2 n_tokens=64 prep_us=0 wait_us=883950 compute_us=146230 post_us=465 recv_wall_us=1795321521143361 send_wall_us=1795321521289655 read_kb=72020 majflt=22
+stage_timing: decode=0 chunk=1 rank=2 sub=2 n_tokens=64 prep_us=0 wait_us=892055 compute_us=88359 post_us=210 recv_wall_us=1795321521381849 send_wall_us=1795321521470264 read_kb=41228 majflt=20
+stage_timing: decode=0 chunk=1 rank=0 sub=3 n_tokens=64 prep_us=0 wait_us=815996 compute_us=21 post_us=29 recv_wall_us=1795321521478586 send_wall_us=0 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=2 rank=0 sub=0 n_tokens=64 prep_us=104 wait_us=0 compute_us=151 post_us=0 recv_wall_us=0 send_wall_us=1795321521478897 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=2 rank=1 sub=0 n_tokens=64 prep_us=2010 wait_us=998028 compute_us=143043 post_us=421 recv_wall_us=1795321522290203 send_wall_us=1795321522433504 read_kb=76608 majflt=23
+stage_timing: decode=0 chunk=2 rank=2 sub=0 n_tokens=64 prep_us=196 wait_us=1069625 compute_us=102676 post_us=182 recv_wall_us=1795321522540294 send_wall_us=1795321522643011 read_kb=66856 majflt=15
+stage_timing: decode=0 chunk=2 rank=0 sub=1 n_tokens=64 prep_us=0 wait_us=1286142 compute_us=161466 post_us=10 recv_wall_us=1795321522765091 send_wall_us=1795321522926612 read_kb=44 majflt=2
+stage_timing: decode=0 chunk=2 rank=1 sub=1 n_tokens=64 prep_us=0 wait_us=1010600 compute_us=141365 post_us=318 recv_wall_us=1795321523444535 send_wall_us=1795321523585944 read_kb=72048 majflt=17
+stage_timing: decode=0 chunk=2 rank=2 sub=1 n_tokens=64 prep_us=0 wait_us=1034208 compute_us=129834 post_us=443 recv_wall_us=1795321523677754 send_wall_us=1795321523807665 read_kb=77428 majflt=22
+stage_timing: decode=0 chunk=2 rank=0 sub=2 n_tokens=64 prep_us=0 wait_us=963526 compute_us=91760 post_us=25 recv_wall_us=1795321523890242 send_wall_us=1795321523982043 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=2 rank=1 sub=2 n_tokens=64 prep_us=0 wait_us=1015384 compute_us=149622 post_us=246 recv_wall_us=1795321524601658 send_wall_us=1795321524751339 read_kb=71916 majflt=16
+stage_timing: decode=0 chunk=2 rank=2 sub=2 n_tokens=64 prep_us=0 wait_us=1031950 compute_us=67157 post_us=177 recv_wall_us=1795321524839833 send_wall_us=1795321524907040 read_kb=40124 majflt=11
+stage_timing: decode=0 chunk=2 rank=0 sub=3 n_tokens=64 prep_us=0 wait_us=932752 compute_us=42 post_us=20 recv_wall_us=1795321524914866 send_wall_us=0 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=3 rank=0 sub=0 n_tokens=64 prep_us=136 wait_us=0 compute_us=261 post_us=0 recv_wall_us=0 send_wall_us=1795321524915345 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=3 rank=1 sub=0 n_tokens=64 prep_us=729 wait_us=849215 compute_us=166421 post_us=364 recv_wall_us=1795321525601721 send_wall_us=1795321525768205 read_kb=76648 majflt=20
+stage_timing: decode=0 chunk=3 rank=2 sub=0 n_tokens=64 prep_us=230 wait_us=949222 compute_us=127593 post_us=217 recv_wall_us=1795321525856738 send_wall_us=1795321525984480 read_kb=68236 majflt=16
+stage_timing: decode=0 chunk=3 rank=0 sub=1 n_tokens=64 prep_us=0 wait_us=1188591 compute_us=122453 post_us=14 recv_wall_us=1795321526103989 send_wall_us=1795321526226546 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=3 rank=1 sub=1 n_tokens=64 prep_us=0 wait_us=1016530 compute_us=157731 post_us=184 recv_wall_us=1795321526785113 send_wall_us=1795321526942884 read_kb=74016 majflt=24
+stage_timing: decode=0 chunk=3 rank=2 sub=1 n_tokens=64 prep_us=0 wait_us=1065740 compute_us=144517 post_us=279 recv_wall_us=1795321527050705 send_wall_us=1795321527195285 read_kb=75896 majflt=15
+stage_timing: decode=0 chunk=3 rank=0 sub=2 n_tokens=64 prep_us=0 wait_us=1081864 compute_us=181917 post_us=94 recv_wall_us=1795321527308701 send_wall_us=1795321527490777 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=3 rank=1 sub=2 n_tokens=64 prep_us=0 wait_us=586101 compute_us=120136 post_us=215 recv_wall_us=1795321527529563 send_wall_us=1795321527649750 read_kb=71888 majflt=21
+stage_timing: decode=0 chunk=3 rank=2 sub=2 n_tokens=64 prep_us=0 wait_us=512854 compute_us=72685 post_us=732 recv_wall_us=1795321527708924 send_wall_us=1795321527781655 read_kb=41656 majflt=13
+stage_timing: decode=0 chunk=3 rank=0 sub=3 n_tokens=64 prep_us=0 wait_us=299434 compute_us=41 post_us=37 recv_wall_us=1795321527790366 send_wall_us=0 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=4 rank=0 sub=0 n_tokens=64 prep_us=102 wait_us=0 compute_us=417 post_us=0 recv_wall_us=0 send_wall_us=1795321527790970 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=4 rank=1 sub=0 n_tokens=64 prep_us=1481 wait_us=994847 compute_us=229686 post_us=270 recv_wall_us=1795321528646393 send_wall_us=1795321528876148 read_kb=78244 majflt=23
+stage_timing: decode=0 chunk=4 rank=2 sub=0 n_tokens=64 prep_us=136 wait_us=1193678 compute_us=108826 post_us=157 recv_wall_us=1795321528975656 send_wall_us=1795321529084523 read_kb=67584 majflt=13
+stage_timing: decode=0 chunk=4 rank=0 sub=1 n_tokens=64 prep_us=0 wait_us=1417167 compute_us=113065 post_us=14 recv_wall_us=1795321529208185 send_wall_us=1795321529321298 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=4 rank=1 sub=1 n_tokens=64 prep_us=0 wait_us=914775 compute_us=151740 post_us=366 recv_wall_us=1795321529791887 send_wall_us=1795321529943686 read_kb=72120 majflt=20
+stage_timing: decode=0 chunk=4 rank=2 sub=1 n_tokens=64 prep_us=0 wait_us=950962 compute_us=134665 post_us=234 recv_wall_us=1795321530035865 send_wall_us=1795321530170674 read_kb=77668 majflt=24
+stage_timing: decode=0 chunk=4 rank=0 sub=2 n_tokens=64 prep_us=0 wait_us=933433 compute_us=95817 post_us=24 recv_wall_us=1795321530254859 send_wall_us=1795321530350720 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=4 rank=1 sub=2 n_tokens=64 prep_us=0 wait_us=1006412 compute_us=142246 post_us=257 recv_wall_us=1795321530950443 send_wall_us=1795321531092730 read_kb=73004 majflt=14
+stage_timing: decode=0 chunk=4 rank=2 sub=2 n_tokens=64 prep_us=0 wait_us=1010809 compute_us=66169 post_us=201 recv_wall_us=1795321531181752 send_wall_us=1795321531247950 read_kb=40396 majflt=14
+stage_timing: decode=0 chunk=4 rank=0 sub=3 n_tokens=64 prep_us=0 wait_us=906372 compute_us=40 post_us=16 recv_wall_us=1795321531257163 send_wall_us=0 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=5 rank=0 sub=0 n_tokens=64 prep_us=112 wait_us=0 compute_us=421 post_us=0 recv_wall_us=0 send_wall_us=1795321531257757 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=5 rank=1 sub=0 n_tokens=64 prep_us=669 wait_us=953553 compute_us=154448 post_us=343 recv_wall_us=1795321532047693 send_wall_us=1795321532202176 read_kb=76988 majflt=27
+stage_timing: decode=0 chunk=5 rank=2 sub=0 n_tokens=64 prep_us=199 wait_us=1043663 compute_us=103427 post_us=121 recv_wall_us=1795321532291950 send_wall_us=1795321532395500 read_kb=68024 majflt=16
+stage_timing: decode=0 chunk=5 rank=0 sub=1 n_tokens=64 prep_us=0 wait_us=1253072 compute_us=111986 post_us=13 recv_wall_us=1795321532510869 send_wall_us=1795321532622899 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=5 rank=1 sub=1 n_tokens=64 prep_us=0 wait_us=1032868 compute_us=148979 post_us=306 recv_wall_us=1795321533235556 send_wall_us=1795321533384607 read_kb=72696 majflt=16
+stage_timing: decode=0 chunk=5 rank=2 sub=1 n_tokens=64 prep_us=0 wait_us=1092119 compute_us=169169 post_us=254 recv_wall_us=1795321533487989 send_wall_us=1795321533657229 read_kb=75836 majflt=14
+stage_timing: decode=0 chunk=5 rank=0 sub=2 n_tokens=64 prep_us=0 wait_us=1156864 compute_us=101262 post_us=13 recv_wall_us=1795321533779862 send_wall_us=1795321533881175 read_kb=84 majflt=1
+stage_timing: decode=0 chunk=5 rank=1 sub=2 n_tokens=64 prep_us=0 wait_us=1026153 compute_us=150047 post_us=253 recv_wall_us=1795321534411149 send_wall_us=1795321534561328 read_kb=72904 majflt=13
+stage_timing: decode=0 chunk=5 rank=2 sub=2 n_tokens=64 prep_us=0 wait_us=993102 compute_us=69888 post_us=320 recv_wall_us=1795321534650721 send_wall_us=1795321534720672 read_kb=41516 majflt=12
+stage_timing: decode=0 chunk=5 rank=0 sub=3 n_tokens=64 prep_us=0 wait_us=847789 compute_us=71 post_us=30 recv_wall_us=1795321534729050 send_wall_us=0 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=6 rank=0 sub=0 n_tokens=64 prep_us=136 wait_us=0 compute_us=315 post_us=0 recv_wall_us=0 send_wall_us=1795321534729620 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=6 rank=1 sub=0 n_tokens=64 prep_us=2450 wait_us=726830 compute_us=145963 post_us=255 recv_wall_us=1795321535291110 send_wall_us=1795321535437151 read_kb=78220 majflt=25
+stage_timing: decode=0 chunk=6 rank=2 sub=0 n_tokens=64 prep_us=241 wait_us=809515 compute_us=123304 post_us=223 recv_wall_us=1795321535530691 send_wall_us=1795321535654055 read_kb=66856 majflt=14
+stage_timing: decode=0 chunk=6 rank=0 sub=1 n_tokens=64 prep_us=0 wait_us=1027847 compute_us=110313 post_us=13 recv_wall_us=1795321535757544 send_wall_us=1795321535867931 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=6 rank=1 sub=1 n_tokens=64 prep_us=0 wait_us=1027872 compute_us=183705 post_us=549 recv_wall_us=1795321536469587 send_wall_us=1795321536653353 read_kb=71704 majflt=17
+stage_timing: decode=0 chunk=6 rank=2 sub=1 n_tokens=64 prep_us=0 wait_us=1112939 compute_us=142678 post_us=307 recv_wall_us=1795321536767551 send_wall_us=1795321536910496 read_kb=78048 majflt=26
+stage_timing: decode=0 chunk=6 rank=0 sub=2 n_tokens=64 prep_us=0 wait_us=1148933 compute_us=99429 post_us=19 recv_wall_us=1795321537017073 send_wall_us=1795321537116581 read_kb=124 majflt=0
+stage_timing: decode=0 chunk=6 rank=1 sub=2 n_tokens=64 prep_us=0 wait_us=586214 compute_us=121740 post_us=595 recv_wall_us=1795321537240815 send_wall_us=1795321537362587 read_kb=72040 majflt=20
+stage_timing: decode=0 chunk=6 rank=2 sub=2 n_tokens=64 prep_us=0 wait_us=522900 compute_us=65181 post_us=232 recv_wall_us=1795321537433683 send_wall_us=1795321537498892 read_kb=40304 majflt=12
+stage_timing: decode=0 chunk=6 rank=0 sub=3 n_tokens=64 prep_us=0 wait_us=391531 compute_us=67 post_us=34 recv_wall_us=1795321537508191 send_wall_us=0 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=7 rank=0 sub=0 n_tokens=64 prep_us=125 wait_us=0 compute_us=327 post_us=0 recv_wall_us=0 send_wall_us=1795321537508735 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=7 rank=1 sub=0 n_tokens=64 prep_us=696 wait_us=1017372 compute_us=167264 post_us=189 recv_wall_us=1795321538380884 send_wall_us=1795321538548194 read_kb=78252 majflt=21
+stage_timing: decode=0 chunk=7 rank=2 sub=0 n_tokens=64 prep_us=155 wait_us=1169536 compute_us=113106 post_us=195 recv_wall_us=1795321538668796 send_wall_us=1795321538782039 read_kb=68344 majflt=18
+stage_timing: decode=0 chunk=7 rank=0 sub=1 n_tokens=64 prep_us=0 wait_us=1383247 compute_us=113111 post_us=10 recv_wall_us=1795321538892018 send_wall_us=1795321539005172 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=7 rank=1 sub=1 n_tokens=64 prep_us=0 wait_us=1014330 compute_us=152077 post_us=293 recv_wall_us=1795321539563313 send_wall_us=1795321539715447 read_kb=71980 majflt=22
+stage_timing: decode=0 chunk=7 rank=2 sub=1 n_tokens=64 prep_us=0 wait_us=1025159 compute_us=133413 post_us=200 recv_wall_us=1795321539807693 send_wall_us=1795321539941140 read_kb=75936 majflt=20
+stage_timing: decode=0 chunk=7 rank=0 sub=2 n_tokens=64 prep_us=0 wait_us=1018795 compute_us=95185 post_us=17 recv_wall_us=1795321540024139 send_wall_us=1795321540119358 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=7 rank=1 sub=2 n_tokens=64 prep_us=0 wait_us=1012425 compute_us=144336 post_us=296 recv_wall_us=1795321540728223 send_wall_us=1795321540872595 read_kb=72952 majflt=15
+stage_timing: decode=0 chunk=7 rank=2 sub=2 n_tokens=64 prep_us=0 wait_us=1023318 compute_us=69306 post_us=243 recv_wall_us=1795321540964737 send_wall_us=1795321541034069 read_kb=41656 majflt=17
+stage_timing: decode=0 chunk=7 rank=0 sub=3 n_tokens=64 prep_us=0 wait_us=923703 compute_us=60 post_us=17 recv_wall_us=1795321541043119 send_wall_us=0 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=8 rank=0 sub=0 n_tokens=64 prep_us=74 wait_us=0 compute_us=329 post_us=0 recv_wall_us=0 send_wall_us=1795321541043608 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=8 rank=1 sub=0 n_tokens=64 prep_us=593 wait_us=981715 compute_us=156770 post_us=259 recv_wall_us=1795321541855550 send_wall_us=1795321542012718 read_kb=77096 majflt=29
+stage_timing: decode=0 chunk=8 rank=2 sub=0 n_tokens=64 prep_us=114 wait_us=1064239 compute_us=107503 post_us=111 recv_wall_us=1795321542098559 send_wall_us=1795321542206097 read_kb=67564 majflt=17
+stage_timing: decode=0 chunk=8 rank=0 sub=1 n_tokens=64 prep_us=0 wait_us=1283600 compute_us=120883 post_us=10 recv_wall_us=1795321542327262 send_wall_us=1795321542448190 read_kb=720 majflt=7
+stage_timing: decode=0 chunk=8 rank=1 sub=1 n_tokens=64 prep_us=0 wait_us=1048968 compute_us=159710 post_us=223 recv_wall_us=1795321543062056 send_wall_us=1795321543221819 read_kb=73200 majflt=18
+stage_timing: decode=0 chunk=8 rank=2 sub=1 n_tokens=64 prep_us=0 wait_us=1140318 compute_us=145252 post_us=303 recv_wall_us=1795321543346895 send_wall_us=1795321543492918 read_kb=78216 majflt=33
+stage_timing: decode=0 chunk=8 rank=0 sub=2 n_tokens=64 prep_us=0 wait_us=1164918 compute_us=103428 post_us=17 recv_wall_us=1795321543612930 send_wall_us=1795321543716421 read_kb=60 majflt=0
+stage_timing: decode=0 chunk=8 rank=1 sub=2 n_tokens=64 prep_us=0 wait_us=709233 compute_us=143891 post_us=301 recv_wall_us=1795321543931168 send_wall_us=1795321544075101 read_kb=71672 majflt=16
+stage_timing: decode=0 chunk=8 rank=2 sub=2 n_tokens=64 prep_us=0 wait_us=669057 compute_us=71431 post_us=215 recv_wall_us=1795321544162398 send_wall_us=1795321544233866 read_kb=41804 majflt=16
+stage_timing: decode=0 chunk=8 rank=0 sub=3 n_tokens=64 prep_us=0 wait_us=525831 compute_us=69 post_us=22 recv_wall_us=1795321544242331 send_wall_us=0 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=9 rank=0 sub=0 n_tokens=64 prep_us=87 wait_us=0 compute_us=321 post_us=0 recv_wall_us=0 send_wall_us=1795321544242835 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=9 rank=1 sub=0 n_tokens=64 prep_us=444 wait_us=1040238 compute_us=157303 post_us=391 recv_wall_us=1795321545116580 send_wall_us=1795321545273912 read_kb=76896 majflt=23
+stage_timing: decode=0 chunk=9 rank=2 sub=0 n_tokens=64 prep_us=135 wait_us=1157258 compute_us=112416 post_us=147 recv_wall_us=1795321545391428 send_wall_us=1795321545503967 read_kb=67968 majflt=16
+stage_timing: decode=0 chunk=9 rank=0 sub=1 n_tokens=64 prep_us=0 wait_us=1381724 compute_us=119731 post_us=12 recv_wall_us=1795321545624605 send_wall_us=1795321545744377 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=9 rank=1 sub=1 n_tokens=64 prep_us=0 wait_us=1022241 compute_us=144070 post_us=238 recv_wall_us=1795321546296432 send_wall_us=1795321546440535 read_kb=72156 majflt=16
+stage_timing: decode=0 chunk=9 rank=2 sub=1 n_tokens=64 prep_us=0 wait_us=1026320 compute_us=134866 post_us=213 recv_wall_us=1795321546530548 send_wall_us=1795321546665517 read_kb=77104 majflt=31
+stage_timing: decode=0 chunk=9 rank=0 sub=2 n_tokens=64 prep_us=0 wait_us=1006148 compute_us=97044 post_us=14 recv_wall_us=1795321546750573 send_wall_us=1795321546847659 read_kb=52 majflt=2
+stage_timing: decode=0 chunk=9 rank=1 sub=2 n_tokens=64 prep_us=0 wait_us=1004866 compute_us=146578 post_us=245 recv_wall_us=1795321547445688 send_wall_us=1795321547592299 read_kb=71672 majflt=17
+stage_timing: decode=0 chunk=9 rank=2 sub=2 n_tokens=64 prep_us=0 wait_us=1013613 compute_us=81905 post_us=299 recv_wall_us=1795321547679577 send_wall_us=1795321547761545 read_kb=41852 majflt=19
+stage_timing: decode=0 chunk=9 rank=0 sub=3 n_tokens=64 prep_us=0 wait_us=922118 compute_us=87 post_us=15 recv_wall_us=1795321547769835 send_wall_us=0 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=10 rank=0 sub=0 n_tokens=64 prep_us=121 wait_us=0 compute_us=468 post_us=0 recv_wall_us=0 send_wall_us=1795321547770571 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=10 rank=1 sub=0 n_tokens=64 prep_us=368 wait_us=930621 compute_us=169331 post_us=284 recv_wall_us=1795321548523618 send_wall_us=1795321548693080 read_kb=78152 majflt=22
+stage_timing: decode=0 chunk=10 rank=2 sub=0 n_tokens=64 prep_us=351 wait_us=1087258 compute_us=152263 post_us=178 recv_wall_us=1795321548849360 send_wall_us=1795321549001687 read_kb=67516 majflt=16
+stage_timing: decode=0 chunk=10 rank=0 sub=1 n_tokens=64 prep_us=0 wait_us=1341490 compute_us=119100 post_us=15 recv_wall_us=1795321549112107 send_wall_us=1795321549231269 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=10 rank=1 sub=1 n_tokens=64 prep_us=0 wait_us=1034980 compute_us=163720 post_us=282 recv_wall_us=1795321549728518 send_wall_us=1795321549892563 read_kb=71740 majflt=15
+stage_timing: decode=0 chunk=10 rank=2 sub=1 n_tokens=64 prep_us=0 wait_us=994545 compute_us=141137 post_us=334 recv_wall_us=1795321549996659 send_wall_us=1795321550137941 read_kb=76516 majflt=28
+stage_timing: decode=0 chunk=10 rank=0 sub=2 n_tokens=64 prep_us=0 wait_us=989615 compute_us=103454 post_us=17 recv_wall_us=1795321550221038 send_wall_us=1795321550324547 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=10 rank=1 sub=2 n_tokens=64 prep_us=0 wait_us=460290 compute_us=120794 post_us=388 recv_wall_us=1795321550353317 send_wall_us=1795321550474144 read_kb=72056 majflt=22
+stage_timing: decode=0 chunk=10 rank=2 sub=2 n_tokens=64 prep_us=0 wait_us=1070119 compute_us=108633 post_us=251 recv_wall_us=1795321551208513 send_wall_us=1795321551317224 read_kb=41620 majflt=15
+stage_timing: decode=0 chunk=10 rank=0 sub=3 n_tokens=64 prep_us=0 wait_us=1001850 compute_us=172 post_us=18 recv_wall_us=1795321551326470 send_wall_us=0 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=11 rank=0 sub=0 n_tokens=64 prep_us=219 wait_us=0 compute_us=496 post_us=0 recv_wall_us=0 send_wall_us=1795321551327462 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=11 rank=1 sub=0 n_tokens=64 prep_us=565 wait_us=1043680 compute_us=195958 post_us=258 recv_wall_us=1795321551518696 send_wall_us=1795321551714798 read_kb=76556 majflt=22
+stage_timing: decode=0 chunk=11 rank=2 sub=0 n_tokens=64 prep_us=320 wait_us=1050370 compute_us=150843 post_us=191 recv_wall_us=1795321552368152 send_wall_us=1795321552519099 read_kb=67808 majflt=16
+stage_timing: decode=0 chunk=11 rank=0 sub=1 n_tokens=64 prep_us=0 wait_us=1310637 compute_us=126209 post_us=19 recv_wall_us=1795321552638165 send_wall_us=1795321552764450 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=11 rank=1 sub=1 n_tokens=64 prep_us=0 wait_us=1108411 compute_us=131198 post_us=566 recv_wall_us=1795321552824301 send_wall_us=1795321552955548 read_kb=73368 majflt=19
+stage_timing: decode=0 chunk=11 rank=2 sub=1 n_tokens=64 prep_us=0 wait_us=1055525 compute_us=172001 post_us=256 recv_wall_us=1795321553574952 send_wall_us=1795321553747135 read_kb=76600 majflt=27
+stage_timing: decode=0 chunk=11 rank=0 sub=2 n_tokens=64 prep_us=0 wait_us=1099711 compute_us=133960 post_us=32 recv_wall_us=1795321553864258 send_wall_us=1795321553998298 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=11 rank=1 sub=2 n_tokens=64 prep_us=0 wait_us=1103870 compute_us=133643 post_us=415 recv_wall_us=1795321554059880 send_wall_us=1795321554193577 read_kb=72664 majflt=21
+stage_timing: decode=0 chunk=11 rank=2 sub=2 n_tokens=64 prep_us=0 wait_us=784129 compute_us=95529 post_us=350 recv_wall_us=1795321554531782 send_wall_us=1795321554627349 read_kb=40492 majflt=14
+stage_timing: decode=0 chunk=11 rank=0 sub=3 n_tokens=64 prep_us=0 wait_us=636854 compute_us=97 post_us=23 recv_wall_us=1795321554635244 send_wall_us=0 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=12 rank=0 sub=0 n_tokens=64 prep_us=120 wait_us=0 compute_us=482 post_us=0 recv_wall_us=0 send_wall_us=1795321554635971 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=12 rank=1 sub=0 n_tokens=64 prep_us=811 wait_us=468118 compute_us=143040 post_us=228 recv_wall_us=1795321554662799 send_wall_us=1795321554806282 read_kb=77772 majflt=21
+stage_timing: decode=0 chunk=12 rank=2 sub=0 n_tokens=64 prep_us=208 wait_us=1092229 compute_us=188707 post_us=153 recv_wall_us=1795321555720050 send_wall_us=1795321555908806 read_kb=67132 majflt=15
+stage_timing: decode=0 chunk=12 rank=0 sub=1 n_tokens=64 prep_us=0 wait_us=1388129 compute_us=122852 post_us=10 recv_wall_us=1795321556024172 send_wall_us=1795321556147092 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=12 rank=1 sub=1 n_tokens=64 prep_us=0 wait_us=1399707 compute_us=229999 post_us=298 recv_wall_us=1795321556206383 send_wall_us=1795321556436447 read_kb=73184 majflt=18
+stage_timing: decode=0 chunk=12 rank=2 sub=1 n_tokens=64 prep_us=0 wait_us=782969 compute_us=226784 post_us=246 recv_wall_us=1795321556692306 send_wall_us=1795321556919442 read_kb=77876 majflt=29
+stage_timing: decode=0 chunk=12 rank=0 sub=2 n_tokens=64 prep_us=0 wait_us=856908 compute_us=109494 post_us=17 recv_wall_us=1795321557004077 send_wall_us=1795321557113674 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=12 rank=1 sub=2 n_tokens=64 prep_us=0 wait_us=724660 compute_us=122640 post_us=508 recv_wall_us=1795321557161745 send_wall_us=1795321557284423 read_kb=73276 majflt=16
+stage_timing: decode=0 chunk=12 rank=2 sub=2 n_tokens=64 prep_us=0 wait_us=1099107 compute_us=104601 post_us=323 recv_wall_us=1795321558019077 send_wall_us=1795321558123721 read_kb=41684 majflt=17
+stage_timing: decode=0 chunk=12 rank=0 sub=3 n_tokens=64 prep_us=0 wait_us=1017350 compute_us=150 post_us=42 recv_wall_us=1795321558131172 send_wall_us=0 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=13 rank=0 sub=0 n_tokens=64 prep_us=174 wait_us=0 compute_us=607 post_us=0 recv_wall_us=0 send_wall_us=1795321558132169 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=13 rank=1 sub=0 n_tokens=64 prep_us=517 wait_us=893881 compute_us=144173 post_us=381 recv_wall_us=1795321558179646 send_wall_us=1795321558323867 read_kb=78164 majflt=22
+stage_timing: decode=0 chunk=13 rank=2 sub=0 n_tokens=64 prep_us=242 wait_us=257359 compute_us=131141 post_us=209 recv_wall_us=1795321558381558 send_wall_us=1795321558512754 read_kb=67808 majflt=13
+stage_timing: decode=0 chunk=13 rank=0 sub=1 n_tokens=64 prep_us=0 wait_us=480878 compute_us=147472 post_us=14 recv_wall_us=1795321558613094 send_wall_us=1795321558760680 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=13 rank=1 sub=1 n_tokens=64 prep_us=0 wait_us=462454 compute_us=140561 post_us=332 recv_wall_us=1795321558786699 send_wall_us=1795321558927306 read_kb=71664 majflt=12
+stage_timing: decode=0 chunk=13 rank=2 sub=1 n_tokens=64 prep_us=0 wait_us=1066244 compute_us=167104 post_us=403 recv_wall_us=1795321559579628 send_wall_us=1795321559746963 read_kb=78004 majflt=30
+stage_timing: decode=0 chunk=13 rank=0 sub=2 n_tokens=64 prep_us=0 wait_us=1092925 compute_us=120513 post_us=23 recv_wall_us=1795321559853684 send_wall_us=1795321559974286 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=13 rank=1 sub=2 n_tokens=64 prep_us=0 wait_us=1097925 compute_us=139353 post_us=326 recv_wall_us=1795321560025607 send_wall_us=1795321560165240 read_kb=73212 majflt=18
+stage_timing: decode=0 chunk=13 rank=2 sub=2 n_tokens=64 prep_us=0 wait_us=508960 compute_us=90678 post_us=294 recv_wall_us=1795321560256420 send_wall_us=1795321560347169 read_kb=41676 majflt=15
+stage_timing: decode=0 chunk=13 rank=0 sub=3 n_tokens=64 prep_us=0 wait_us=382651 compute_us=118 post_us=19 recv_wall_us=1795321560357028 send_wall_us=0 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=14 rank=0 sub=0 n_tokens=30 prep_us=219 wait_us=0 compute_us=333 post_us=0 recv_wall_us=0 send_wall_us=1795321560357762 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=14 rank=1 sub=0 n_tokens=30 prep_us=504 wait_us=199164 compute_us=78900 post_us=303 recv_wall_us=1795321560365287 send_wall_us=1795321560444229 read_kb=77912 majflt=22
+stage_timing: decode=0 chunk=14 rank=2 sub=0 n_tokens=30 prep_us=296 wait_us=766975 compute_us=88216 post_us=337 recv_wall_us=1795321561114816 send_wall_us=1795321561203099 read_kb=67936 majflt=15
+stage_timing: decode=0 chunk=14 rank=0 sub=1 n_tokens=30 prep_us=0 wait_us=927374 compute_us=61018 post_us=20 recv_wall_us=1795321561285184 send_wall_us=1795321561346238 read_kb=156 majflt=2
+stage_timing: decode=0 chunk=14 rank=1 sub=1 n_tokens=30 prep_us=0 wait_us=938354 compute_us=64174 post_us=379 recv_wall_us=1795321561383380 send_wall_us=1795321561447589 read_kb=73344 majflt=19
+stage_timing: decode=0 chunk=14 rank=2 sub=1 n_tokens=30 prep_us=0 wait_us=905234 compute_us=100162 post_us=486 recv_wall_us=1795321562108878 send_wall_us=1795321562209330 read_kb=77768 majflt=26
+stage_timing: decode=0 chunk=14 rank=0 sub=2 n_tokens=30 prep_us=0 wait_us=939257 compute_us=52793 post_us=23 recv_wall_us=1795321562285543 send_wall_us=1795321562338388 read_kb=0 majflt=0
+stage_timing: decode=0 chunk=14 rank=1 sub=2 n_tokens=30 prep_us=0 wait_us=928110 compute_us=64563 post_us=201 recv_wall_us=1795321562376088 send_wall_us=1795321562440691 read_kb=73212 majflt=18
+stage_timing: decode=0 chunk=14 rank=2 sub=2 n_tokens=30 prep_us=0 wait_us=921246 compute_us=78062 post_us=296 recv_wall_us=1795321563131092 send_wall_us=1795321563209185 read_kb=73192 majflt=42
+stage_timing: decode=0 chunk=14 rank=0 sub=3 n_tokens=30 prep_us=0 wait_us=880334 compute_us=44199 post_us=20 recv_wall_us=1795321563218776 send_wall_us=0 read_kb=0 majflt=0

@@ -1,0 +1,79 @@
+[chain-node] llama-cli rank=0/4 master=10.42.1.10 next=10.42.1.11 threads=2
+llama_model_loader: loaded meta data with 29 key-value pairs and 292 tensors from /models/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf (version GGUF V3 (latest))
+llm_load_print_meta: format           = GGUF V3 (latest)
+llm_load_print_meta: arch             = llama
+llm_load_print_meta: vocab type       = BPE
+llm_load_print_meta: n_vocab          = 128256
+llm_load_print_meta: n_ctx_train      = 131072
+llm_load_print_meta: n_embd           = 4096
+llm_load_print_meta: n_layer          = 32
+llm_load_print_meta: n_head           = 32
+llm_load_print_meta: model type       = 8B
+llm_load_print_meta: model ftype      = Q4_K - Medium
+llm_load_print_meta: model params     = 8.03 B
+llm_load_print_meta: model size       = 4.58 GiB (4.89 BPW) 
+llm_load_print_meta: general.name     = Meta Llama 3.1 8B Instruct
+
+-------------------------------------------------------------------------------------------
+| Property                        | Rank 0       | Rank 1       | Rank 2       | Rank 3       
+-------------------------------------------------------------------------------------------
+| Device Name                     | device       | device       | device       | device       
+| Device OS                       | Linux        | Linux        | Linux        | Linux        
+| Number of CPU cores             | 2            | 2            | 2            | 1            
+| CPU flops (F32xF32, GFLOPS)     | 61.3         | 60.8         | 64.0         | 28.4         
+| CPU flops (Q4K x F32, GFLOPS)   | 88.2         | 87.5         | 91.1         | 40.7         
+| Physical Mem Total (GiB)        | 7.62         | 7.62         | 3.70         | 1.91         
+| Physical Mem Available (GiB)    | 5.81         | 4.93         | 2.88         | 0.95         
+| CPU RAM Read BW (GB/s)          | 21.40        | 20.95        | 22.10        | 9.80         
+| Disk Read Seq Speed (GB/s)      | 0.40         | 0.25         | 0.20         | 0.12         
+| Disk Read Rnd Speed (GB/s)      | 0.21         | 0.12         | 0.10         | 0.06         
+| GPU Metal                       | 0            | 0            | 0            | 0            
+
+----- Allocation Strategy (by HiGHS) -----
+
+Parameters:
+  - k = 1
+  - W = 32
+
+device-0:
+  - Device Index   : 0
+  - Assignment Set : M4
+  - N Layer Window : 10
+  - N GPU Layers   : 0
+
+device-1:
+  - Device Index   : 1
+  - Assignment Set : M4
+  - N Layer Window : 10
+  - N GPU Layers   : 0
+
+device-2:
+  - Device Index   : 2
+  - Assignment Set : M4
+  - N Layer Window : 8
+  - N GPU Layers   : 0
+
+device-3:
+  - Device Index   : 3
+  - Assignment Set : M4
+  - N Layer Window : 4
+  - N GPU Layers   : 0
+
+
+Using window size: 10, GPU layers: 0
+
+sampler seed: 490
+sampler params: 
+	repeat_last_n = 64, repeat_penalty = 1.000, frequency_penalty = 0.000, presence_penalty = 0.000
+	top_k = 40, tfs_z = 1.000, top_p = 0.950, min_p = 0.050, typical_p = 1.000, temp = 0.000
+
+sampler chain: logits -> logit-bias -> penalties -> top-k -> greedy 
+generate: n_ctx = 4096, n_batch = 2048, n_predict = 64, n_keep = 1
+
+Like old the ... text The most common word is "the".
+
+llama_perf_sampler_print:    sampling time =       4.10 ms /   576 runs   (    0.01 ms per token, 140487.80 tokens per second)
+llama_perf_context_print:        load time =    1834.70 ms
+llama_perf_context_print: prompt eval time =    5321.40 ms /   512 tokens (   10.39 ms per token,    96.22 tokens per second)
+llama_perf_context_print:        eval time =    8123.90 ms /    63 runs   (  128.95 ms per token,     7.75 tokens per second)
+llama_perf_context_print:       total time =   14500.20 ms /   575 tokens

@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# chain: run a ring of Docker containers on this computer. Run `./chain help`.
+# CHAIN_DRY_RUN=1 prints commands instead of running them.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")" && pwd)"
+
+bold() { printf '\033[1m%s\033[0m\n' "$*"; }
+info() { printf '→ %s\n' "$*"; }
+die()  { printf 'chain: %s\n' "$*" >&2; exit 1; }
+
+# Run a command, or print it under CHAIN_DRY_RUN=1
+run() {
+    if [[ -n "${CHAIN_DRY_RUN:-}" ]]; then
+        printf '[dry-run]'; printf ' %q' "$@"; printf '\n'
+    else
+        "$@"
+    fi
+}
+
+# Like run, but hides the command's output when actually running it
+run_quiet() {
+    if [[ -n "${CHAIN_DRY_RUN:-}" ]]; then
+        run "$@"
+    else
+        "$@" >/dev/null
+    fi
+}
+
+need() {
+    local tool
+    for tool in "$@"; do
+        command -v "$tool" >/dev/null 2>&1 || die "missing '$tool'"
+    done
+}
+
+# KEY=VALUE arguments (MODEL=qwen2.5-3b NODES=4 ...) become variables
+parse_kv() {
+    local kv
+    for kv in "$@"; do
+        [[ "$kv" == *=* ]] || die "expected KEY=VALUE, got '$kv'"
+        case "${kv%%=*}" in
+            MODEL|PROMPT|N_PREDICT|CTX|LAYER_WINDOW) ;;
+            PIPELINE_PROMPT|PIPELINE_DEPTH|UBATCH) ;;
+            NODES|PORT|SPLIT|BUILD|SYSTEM|RAM) ;;
+            *) die "unknown setting '${kv%%=*}'" ;;
+        esac
+        eval "${kv%%=*}=\"\${kv#*=}\""
+    done
+}
+
+cmd_help() {
+    cat <<'EOF'
+chain: a ring of Docker containers on your computer
+
+  ./chain start [MODEL=qwen2.5-0.5b] [NODES=3]
+                               build the image from your code and start the ring
+  ./chain prompt "question"    ask the running ring one question
+  ./chain chat [SYSTEM="..."]  interactive chat that remembers the conversation
+  ./chain status               model, layer split per node, CPU/memory use
+  ./chain logs <rank>          follow one node's log
+  ./chain stop                 stop the ring
+  ./chain models               list downloaded models and presets
+  ./chain models add <name>    download a preset, a Hugging Face URL or owner/repo:file.gguf
+  ./chain models rm <name>     delete a downloaded model
+  ./chain check                the fixed CI test: 3-node ring, one prompt, pass/fail
+
+start options: SPLIT=even|halda  LAYER_WINDOW=8,8,8  CTX=4096  PORT=8080  BUILD=0
+               RAM=3g,2g,2g (memory per rank)  UBATCH=  PIPELINE_PROMPT=1  PIPELINE_DEPTH=
+EOF
+}
+
+# shellcheck source=local/commands.sh
+source "$root/local/commands.sh"
+
+case "${1:-help}" in
+    help|-h|--help) cmd_help ;;
+    start|prompt|chat|status|logs|stop|models|check) cmd_local "$@" ;;
+    *) die "unknown command '$1' (./chain help)" ;;
+esac
